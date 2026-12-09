@@ -53,8 +53,11 @@ Off by default. Same entry, opposite side:
 - Side: uptrend → SHORT (`sell-plan`), downtrend → LONG (`buy-plan`).
 - Trade TP = original SL price.
 - Trade SL price = original TP price (after the higher high / lower low adjustment).
-- Trade SL % = original TP distance **before** the higher high / lower low adjustment = `RR × dist / Entry × 100`.
-  Example: original TP is 10% away, higher high moves it to 12% → message sends `(10%)<price at 12%>`.
+- Trade SL % depends on **Inverted: anchor SL % to original 1R TP** (default on):
+  - On: SL % = original 1:1 TP distance = `dist / Entry × 100` (= original SL %). RR and the higher high / lower low adjustment do not change it.
+  - Off: SL % follows RR = `RR × dist / Entry × 100`, still before the higher high / lower low adjustment.
+  - In both cases the SL **price** sent is the original TP (RR- or higher-high-based), so the % and the price can disagree on purpose.
+  Example (anchor on, RR 2): original SL 5.57% → message sends `(5.57%)<price at 2R or the higher high>`.
 
 ## Trend and streaks
 
@@ -129,6 +132,7 @@ Realtime safety: a `varip` guard ensures one alert per trade even if the realtim
 | Risk | TP at higher high / lower low | on |
 | Risk | SL lookback (bars) | 500 |
 | Mode | Inverted trade | off |
+| Mode | Inverted: anchor SL % to original 1R TP | on |
 | Start | Start mode | Auto |
 | Start | Start date | — |
 | Start | Start direction | Auto |

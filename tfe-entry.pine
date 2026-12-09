@@ -25,7 +25,8 @@ useHH      = input.bool(true, "TP at higher high / lower low", group = grpRisk, 
 slLookback = input.int(500, "SL candle lookback (bars)", minval = 1, maxval = 999, group = grpRisk)
 
 grpMode = "Mode"
-invert  = input.bool(false, "Inverted trade", group = grpMode, tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.\nThe SL % sent is the original TP distance before the higher high / lower low adjustment.")
+invert    = input.bool(false, "Inverted trade", group = grpMode, tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.")
+invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, active = invert, tooltip = "On: the SL % sent is the original 1:1 TP distance (= original SL %), whatever the RR and the higher high / lower low adjustment. The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %), still before the higher high / lower low adjustment.")
 
 grpStart  = "Start"
 startMode = input.string("Auto", "Start mode", options = ["Auto", "Manual"], group = grpStart, tooltip = "Auto: start on the first bar with an EMA value, direction = price vs EMA.\nManual: start at the date below with the chosen direction.")
@@ -105,7 +106,7 @@ f_plan(int tr, float extP, int extB, float entry) =>
     int   slT     = na
     if not na(off)
         slT := time[off]
-    Plan.new(tr = tr, side = invert ? -tr : tr, entry = entry, tp = invert ? oSl : oTp, sl = invert ? oTp : oSl, slPct = (invert ? rr * dist : dist) / entry * 100, oTp = oTp, oSl = oSl, ext = extP, extBar = extB, unit = unit, fib = fib, cSl = cSl, slTime = slT, minUsed = minUsed, hhUsed = hhUsed)
+    Plan.new(tr = tr, side = invert ? -tr : tr, entry = entry, tp = invert ? oSl : oTp, sl = invert ? oTp : oSl, slPct = (invert and not invAnchor ? rr * dist : dist) / entry * 100, oTp = oTp, oSl = oSl, ext = extP, extBar = extB, unit = unit, fib = fib, cSl = cSl, slTime = slT, minUsed = minUsed, hhUsed = hhUsed)
 
 f_px(float x) =>
     str.tostring(math.round_to_mintick(x))

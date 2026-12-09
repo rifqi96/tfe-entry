@@ -6,7 +6,9 @@ TradingView Pine Script v6 indicator. Trend-based fib extension entry where the 
 - **SL:** the most recent 4h candle whose range touches the 2.618 level. Longs use its low, shorts its high. If no candle touches it, SL falls back to the 2.618 level. If the SL ends up closer than **Minimum SL %** (default 1%), it is pushed out to that %.
 - **TP:** Entry ± RR × SL distance (default 1:1). With **TP at higher high / lower low** on (the default), the TP moves out to the Top/Bottom when that is further away. RR isn't recalculated.
 - **Trend:** price reaching the original SL level flips the trend. Price reaching the original TP level keeps it.
-- **Inverted trade** (off by default): same entry, opposite side, TP and SL swapped. The SL % sent is the original TP distance *before* the higher high / lower low adjustment, e.g. `(10%)60000` where 60000 is actually 12% away.
+- **Inverted trade** (off by default): same entry, opposite side, TP and SL swapped. The SL price sent is the original TP, but the SL % follows **Inverted: anchor SL % to original 1R TP**:
+  - **On (default):** the SL % stays at the original 1:1 distance, whatever the RR or the higher-high adjustment. E.g. RR 2 → `(5.57%)53560`, where 53560 is actually 11.14% away.
+  - **Off:** the SL % follows RR (RR × original SL %): `(11.14%)53560`.
 - Exit labels count streaks: `TP(1)`, `TP(2)`, … and `SL(1)`, `SL(2)`, … A TP resets the SL count and an SL resets the TP count.
 
 Full design: [docs/specs/2026-12-09-tfe-entry-design.md](docs/specs/2026-12-09-tfe-entry-design.md)
