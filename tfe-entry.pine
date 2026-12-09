@@ -1,0 +1,283 @@
+//@version=6
+// TFE Entry — trend-based fib extension entry where the 1.382 level sits on the 1m EMA 1560.
+// Uptrend: LONG when price touches the EMA. Downtrend: SHORT when price touches the EMA.
+// SL  = low/high of the most recent candle that touched the 2.618 level (fallback: the 2.618 level),
+//       pushed out to at least "Minimum SL %" from entry.
+// TP  = Entry ± RR × SL distance, or the Top/Bottom if that is further ("TP at higher high / lower low").
+// Inverted trade: same entry, opposite side, TP and SL swapped.
+// Trend follows price: reaching the original SL level flips the trend, reaching the original TP keeps it.
+// Alerts: create an alert with condition "Any alert() function call" and your webhook URL.
+indicator("TFE Entry - by rifqi96", "TFE", overlay = true, max_bars_back = 1000, max_lines_count = 500, max_labels_count = 500)
+
+// ───────────── Inputs ─────────────
+grpEma = "EMA"
+emaLen = input.int(1560, "EMA length", minval = 1, group = grpEma)
+emaTf  = input.timeframe("1", "EMA timeframe", group = grpEma)
+
+grpFib     = "Fib"
+entryRatio = input.float(1.382, "Entry ratio", minval = 0.001, step = 0.001, group = grpFib)
+slRatio    = input.float(2.618, "SL ratio", minval = 0.001, step = 0.001, group = grpFib)
+
+grpRisk    = "Risk"
+rr         = input.float(1.0, "Reward : Risk (TP multiple)", minval = 0.1, step = 0.1, group = grpRisk)
+minSlPct   = input.float(1.0, "Minimum SL %", minval = 0.0, step = 0.1, group = grpRisk, tooltip = "If the SL is closer than this % from entry, it is pushed out to this %.")
+useHH      = input.bool(true, "TP at higher high / lower low", group = grpRisk, tooltip = "Uptrend: if the RR TP is below the Top (fib 0), the Top becomes the TP.\nDowntrend: if the RR TP is above the Bottom, the Bottom becomes the TP.")
+slLookback = input.int(500, "SL candle lookback (bars)", minval = 1, maxval = 999, group = grpRisk)
+
+grpMode = "Mode"
+invert  = input.bool(false, "Inverted trade", group = grpMode, tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.\nThe SL % sent is the original TP distance before the higher high / lower low adjustment.")
+
+grpStart  = "Start"
+startMode = input.string("Auto", "Start mode", options = ["Auto", "Manual"], group = grpStart, tooltip = "Auto: start on the first bar with an EMA value, direction = price vs EMA.\nManual: start at the date below with the chosen direction.")
+startTime = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Start date", group = grpStart, active = startMode == "Manual")
+startDir  = input.string("Auto", "Start direction", options = ["Auto", "Long", "Short"], group = grpStart, active = startMode == "Manual", tooltip = "Trend direction on the start bar. Auto = price vs EMA.")
+
+grpHook     = "Webhook"
+symbolLabel = input.string("BTCUSDT", "Symbol label", group = grpHook)
+leverage    = input.int(100, "Leverage", minval = 1, group = grpHook)
+riskUsd     = input.float(40.0, "Risk per trade ($)", minval = 0.0, step = 1.0, group = grpHook)
+slFormat    = input.string("(%)price", "SL format", options = ["(%)price", "% only", "price only"], group = grpHook, tooltip = "(%)price → market|TP|(1.25%)46162\n% only → market|TP|1.25%\nprice only → market|TP|46162")
+slot        = input.string("1", "Slot", group = grpHook)
+userKey     = input.string("", "User key", group = grpHook)
+
+grpVis       = "Visuals"
+showEma      = input.bool(true, "1m EMA line", group = grpVis)
+showEntries  = input.bool(true, "Entry markers", group = grpVis)
+showExits    = input.bool(true, "TP(n) / SL(n) labels", group = grpVis)
+showHist     = input.bool(true, "Past trade lines", group = grpVis)
+showFib      = input.bool(true, "Live fib levels (0 / 1 / 2.618)", group = grpVis)
+showLevels   = input.bool(true, "Live entry / SL / TP lines", group = grpVis)
+showSlCandle = input.bool(true, "SL candle marker", group = grpVis)
+showTbl      = input.bool(true, "Info table", group = grpVis)
+
+// ───────────── Data ─────────────
+ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
+
+// ───────────── Types ─────────────
+type Plan
+    int   tr          // trend the plan was built for: 1 up, -1 down
+    int   side        // trade side: 1 long, -1 short (opposite of tr when inverted)
+    float entry
+    float tp          // trade TP (sent)
+    float sl          // trade SL price (sent)
+    float slPct       // trade SL % (sent)
+    float oTp         // original TP level (after higher high / lower low)
+    float oSl         // original SL level (after minimum SL %)
+    float ext         // Top / Bottom (fib 0)
+    int   extBar
+    float unit        // fib unit = |fib 0 − fib 1|
+    float fib         // fib SL ratio level (2.618)
+    float cSl         // SL candle low/high (or fib level when no candle)
+    int   slTime      // SL candle open time (na = fib fallback)
+    bool  minUsed = false
+    bool  hhUsed  = false
+    int   entryBar
+    int   entryTime
+
+// ───────────── Helpers ─────────────
+// Most recent closed candle (offset 1..lookback) whose range contains 'level'.
+// Returns [sl, offset]; sl = candle low (long) / high (short), or 'level' if none found.
+f_findSl(float level, bool isLong, int lookback) =>
+    float sl  = level
+    int   off = na
+    int   n   = math.min(lookback, bar_index)
+    if n >= 1
+        for i = 1 to n
+            if low[i] <= level and high[i] >= level
+                sl  := isLong ? low[i] : high[i]
+                off := i
+                break
+    [sl, off]
+
+// Builds the trade plan for trend 'tr', extreme 'extP' (fib 0) and entry price.
+f_plan(int tr, float extP, int extB, float entry) =>
+    float unit    = tr * (extP - entry) / entryRatio
+    float fib     = extP - tr * slRatio * unit
+    [cSl, off]    = f_findSl(fib, tr == 1, slLookback)
+    float rawD    = math.abs(entry - cSl)
+    float minD    = entry * minSlPct / 100
+    bool  minUsed = rawD < minD
+    float dist    = math.max(rawD, minD)
+    float oSl     = entry - tr * dist
+    float tpRaw   = entry + tr * rr * dist
+    bool  hhUsed  = useHH and (tr == 1 ? extP > tpRaw : extP < tpRaw)
+    float oTp     = hhUsed ? extP : tpRaw
+    int   slT     = na
+    if not na(off)
+        slT := time[off]
+    Plan.new(tr = tr, side = invert ? -tr : tr, entry = entry, tp = invert ? oSl : oTp, sl = invert ? oTp : oSl, slPct = (invert ? rr * dist : dist) / entry * 100, oTp = oTp, oSl = oSl, ext = extP, extBar = extB, unit = unit, fib = fib, cSl = cSl, slTime = slT, minUsed = minUsed, hhUsed = hhUsed)
+
+f_px(float x) =>
+    str.tostring(math.round_to_mintick(x))
+
+f_pct(float p) =>
+    str.tostring(p, "#.##") + "%"
+
+f_msg(Plan p) =>
+    string slStr = slFormat == "(%)price" ? "(" + f_pct(p.slPct) + ")" + f_px(p.sl) : slFormat == "% only" ? f_pct(p.slPct) : f_px(p.sl)
+    symbolLabel + "(x" + str.tostring(leverage) + "), " + (p.side == 1 ? "buy-plan" : "sell-plan") + ", $" + str.tostring(riskUsd, "0.00") + ", market|" + f_px(p.tp) + "|" + slStr + ", " + slot + ", " + userKey
+
+f_basis(Plan p) =>
+    string s1 = p.minUsed ? "min " + str.tostring(minSlPct) + "%" : na(p.slTime) ? "fib " + str.tostring(slRatio) : "candle " + str.format_time(p.slTime, "dd MMM HH:mm", "UTC") + " UTC"
+    string s2 = p.hhUsed ? (p.tr == 1 ? "higher high" : "lower low") : str.tostring(rr) + "R"
+    "orig SL: " + s1 + " | orig TP: " + s2
+
+// ───────────── State ─────────────
+var int   trend    = 0      // 1 = uptrend, -1 = downtrend, 0 = not started
+var bool  inTrade  = false
+var int   resetBar = na     // start bar or last exit bar
+var float ext      = na     // Top (uptrend) / Bottom (downtrend) since resetBar
+var int   extBar   = na
+var Plan  t        = na     // frozen open trade
+var int   tpStreak = 0
+var int   slStreak = 0
+
+// Realtime guard: keeps the alerted inputs fixed across ticks of the same bar and sends one alert per trade.
+varip int   rtTime   = na
+varip float rtEntry  = na
+varip float rtExt    = na
+varip int   rtExtBar = na
+
+// ───────────── Start ─────────────
+bool startNow = trend == 0 and not na(ema) and (startMode == "Auto" or time >= startTime)
+if startNow
+    string d = startMode == "Manual" ? startDir : "Auto"
+    trend    := d == "Long" ? 1 : d == "Short" ? -1 : close >= ema ? 1 : -1
+    resetBar := bar_index
+    ext      := trend == 1 ? high : low
+    extBar   := bar_index
+
+// ───────────── Engine ─────────────
+bool  tradeLong  = false
+bool  tradeShort = false
+bool  tradeTp    = false
+bool  tradeSl    = false
+Plan  exitP      = na
+float exitPx     = na
+
+if trend != 0 and not startNow
+    if inTrade
+        if bar_index > t.entryBar
+            bool tLong = t.side == 1
+            bool hitSl = tLong ? low <= t.sl : high >= t.sl
+            bool hitTp = tLong ? high >= t.tp : low <= t.tp
+            if hitSl or hitTp
+                tradeSl := hitSl            // both in one bar → SL (conservative)
+                tradeTp := not hitSl
+                exitP   := t
+                exitPx  := hitSl ? t.sl : t.tp
+                if tradeTp
+                    tpStreak += 1
+                    slStreak := 0
+                else
+                    slStreak += 1
+                    tpStreak := 0
+                // Trend follows price: the original SL level was reached → flip.
+                bool origSlHit = invert ? tradeTp : tradeSl
+                if origSlHit
+                    trend := -trend
+                inTrade  := false
+                resetBar := bar_index
+                ext      := trend == 1 ? high : low
+                extBar   := bar_index
+    else
+        if trend == 1 ? high > ext : low < ext
+            ext    := trend == 1 ? high : low
+            extBar := bar_index
+        if bar_index > resetBar and not na(ema)
+            bool  rtLocked = barstate.isrealtime and rtTime == time
+            float unit     = trend * (ext - ema) / entryRatio
+            // Historical bars only know the EMA at bar close, so use the bar range.
+            // Realtime uses the live tick price against the live EMA.
+            bool touch = barstate.isrealtime ? (trend == 1 ? close <= ema : close >= ema) : (trend == 1 ? low <= ema : high >= ema)
+            if rtLocked or (unit > 0 and touch)
+                float entry = rtLocked ? rtEntry : ema
+                float fExt  = rtLocked ? rtExt : ext
+                int   fExtB = rtLocked ? rtExtBar : extBar
+                Plan  p     = f_plan(trend, fExt, fExtB, entry)
+                p.entryBar  := bar_index
+                p.entryTime := time
+                if barstate.isrealtime and not rtLocked
+                    rtTime   := time
+                    rtEntry  := entry
+                    rtExt    := fExt
+                    rtExtBar := fExtB
+                    alert(f_msg(p), alert.freq_all)
+                t          := p
+                inTrade    := true
+                tradeLong  := p.side == 1
+                tradeShort := p.side == -1
+
+// ───────────── Plots / history ─────────────
+color trendCol = trend == 1 ? color.yellow : trend == -1 ? color.fuchsia : color.gray
+plot(showEma ? ema : na, "1m EMA", trendCol, 2)
+
+plotshape(showEntries and tradeLong, "Long entry", shape.triangleup, location.belowbar, color.lime, size = size.small, text = "L", textcolor = color.lime)
+plotshape(showEntries and tradeShort, "Short entry", shape.triangledown, location.abovebar, color.red, size = size.small, text = "S", textcolor = color.red)
+
+if showExits and (tradeTp or tradeSl)
+    bool   above = exitPx >= exitP.entry
+    string txt   = tradeTp ? "TP(" + str.tostring(tpStreak) + ")" : "SL(" + str.tostring(slStreak) + ")"
+    label.new(bar_index, exitPx, txt, style = above ? label.style_label_down : label.style_label_up, color = tradeTp ? color.new(color.green, 15) : color.new(color.red, 15), textcolor = color.white, size = size.small)
+
+if showHist and (tradeTp or tradeSl)
+    line.new(exitP.entryBar, exitP.entry, bar_index, exitP.entry, color = color.new(color.yellow, 30), width = 1)
+    line.new(exitP.entryBar, exitP.tp, bar_index, exitP.tp, color = color.new(color.green, 30), width = 1)
+    line.new(exitP.entryBar, exitP.sl, bar_index, exitP.sl, color = color.new(color.red, 30), width = 1)
+
+// ───────────── Live setup / open trade ─────────────
+var array<line>  liveLines  = array.new<line>()
+var array<label> liveLabels = array.new<label>()
+var table        info       = table.new(position.top_right, 2, 12, color.new(color.black, 20), color.gray, 1, color.gray, 1)
+
+f_level(int x1, int x2, float y, string txt, color col, string sty) =>
+    liveLines.push(line.new(x1, y, x2, y, color = col, style = sty, width = 1))
+    liveLabels.push(label.new(x2, y, txt + " (" + f_px(y) + ")", style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.small))
+
+f_row(int r, string k, string v, color vc) =>
+    info.cell(0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    info.cell(1, r, v, text_color = vc, text_size = size.small, text_halign = text.align_left)
+
+if barstate.islast
+    for ln in liveLines
+        ln.delete()
+    for lb in liveLabels
+        lb.delete()
+    liveLines.clear()
+    liveLabels.clear()
+    info.clear(0, 0, 1, 11)
+
+    Plan d = na
+    if trend != 0
+        if inTrade
+            d := t
+        else if not na(ema) and trend * (ext - ema) > 0
+            d := f_plan(trend, ext, extBar, ema)
+
+    if not na(d)
+        int x2 = bar_index + 10
+        if showFib
+            f_level(d.extBar, x2, d.ext, "0", color.gray, line.style_dashed)
+            f_level(d.extBar, x2, d.ext - d.tr * d.unit, "1", color.gray, line.style_dashed)
+            f_level(d.extBar, x2, d.fib, str.tostring(slRatio), color.orange, line.style_dashed)
+        if showLevels
+            f_level(d.extBar, x2, d.entry, str.tostring(entryRatio) + " ENTRY", color.yellow, line.style_solid)
+            f_level(d.extBar, x2, d.sl, "SL " + f_pct(d.slPct), color.red, line.style_solid)
+            f_level(d.extBar, x2, d.tp, "TP", color.lime, line.style_solid)
+        if showSlCandle and not na(d.slTime)
+            liveLabels.push(label.new(d.slTime, d.cSl, "SL candle", xloc = xloc.bar_time, style = d.tr == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.red, 60), textcolor = color.white, size = size.tiny))
+
+    if showTbl and trend != 0
+        bool hasD = not na(d)
+        f_row(0, "Trend", trend == 1 ? "UP" : "DOWN", trend == 1 ? color.lime : color.red)
+        f_row(1, "Mode", (invert ? "Inverted" : "Normal") + (hasD ? (d.side == 1 ? " · LONG" : " · SHORT") : ""), invert ? color.orange : color.white)
+        f_row(2, "State", inTrade ? "IN TRADE" : hasD ? "WAITING" : "WAITING (no valid setup)", inTrade ? color.aqua : color.white)
+        f_row(3, trend == 1 ? "Top (0)" : "Bottom (0)", hasD ? f_px(d.ext) : f_px(ext), color.white)
+        f_row(4, "Entry (" + str.tostring(entryRatio) + " = EMA)", hasD ? f_px(d.entry) : f_px(ema), color.yellow)
+        f_row(5, "Fib " + str.tostring(slRatio), hasD ? f_px(d.fib) : "-", color.orange)
+        f_row(6, "SL", hasD ? f_px(d.sl) + " (" + f_pct(d.slPct) + ")" : "-", color.red)
+        f_row(7, "TP", hasD ? f_px(d.tp) : "-", color.lime)
+        f_row(8, "Basis", hasD ? f_basis(d) : "-", color.silver)
+        f_row(9, "Streak", "TP(" + str.tostring(tpStreak) + ") · SL(" + str.tostring(slStreak) + ")", color.white)
+        f_row(10, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d) : "-", color.white)
+        f_row(11, "Entry bar", inTrade ? str.format_time(t.entryTime, "yyyy-MM-dd HH:mm", "UTC") + " UTC" : "-", color.silver)

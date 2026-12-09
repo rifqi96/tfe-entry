@@ -1,0 +1,159 @@
+# TFE Entry — Design Spec
+
+Date: 2026-12-09
+Type: TradingView Pine Script v6 **indicator** (no strategy/backtest)
+Chart: BTCUSD/BTCUSDT, **4h** timeframe
+
+## Purpose
+
+Find a trend-based fib extension entry where the 1.382 level sits on the 1-minute EMA 1560, and send a webhook-ready alert (Binance BTCUSDT futures bot) when price touches it.
+
+## Core math
+
+TradingView trend-based fib extension with points A = C = Top (extreme) and B = Mid (dynamic):
+
+```
+level(r) = Top − r × (Top − Mid)          (uptrend; mirrored for downtrend)
+```
+
+Mid is chosen so that `level(1.382) = EMA`, so:
+
+```
+unit        = (Top − EMA) / 1.382         (= Top − Mid)
+Mid (1.0)   = Top − unit
+Entry       = EMA                          (the 1.382 level)
+Fib2618     = Top − 2.618 × unit
+```
+
+Check against screenshot 1: Top 49,888, unit 1,404 → 1.382 = 47,947, 2.618 = 46,211. ✓
+
+Downtrend mirror: `Bottom` = extreme low, `unit = (EMA − Bottom) / 1.382`, `level(r) = Bottom + r × unit`.
+
+## Stop loss
+
+1. Take the current `Fib2618` price.
+2. Scan back from the **previous closed 4h bar** up to `SL lookback` bars (default 500).
+3. Pick the **most recent** candle whose `low ≤ Fib2618 ≤ high`.
+4. Uptrend: SL = that candle's **low** (wicks included). Downtrend: SL = that candle's **high**.
+5. If no candle is found, SL = `Fib2618`.
+6. **Minimum SL %** (default 1%): if `|Entry − SL| / Entry` is below the minimum, SL is pushed out to `Entry ∓ Entry × min%`.
+
+`dist = |Entry − SL|` after this step. `SL % = dist / Entry × 100`.
+
+## Take profit
+
+`TP = Entry ± RR × dist`, RR input default 1.0.
+
+**TP at higher high / lower low** (default on): uptrend, if that TP is below the Top (fib 0), TP = Top. Downtrend, if it is above the Bottom, TP = Bottom. RR is not recomputed, so the real reward becomes > RR.
+
+## Inverted trade (mode)
+
+Off by default. Same entry, opposite side:
+
+- Side: uptrend → SHORT (`sell-plan`), downtrend → LONG (`buy-plan`).
+- Trade TP = original SL price.
+- Trade SL price = original TP price (after the higher high / lower low adjustment).
+- Trade SL % = original TP distance **before** the higher high / lower low adjustment = `RR × dist / Entry × 100`.
+  Example: original TP is 10% away, higher high moves it to 12% → message sends `(10%)<price at 12%>`.
+
+## Trend and streaks
+
+The trend follows price, in both modes:
+
+- Price reaches the **original SL** level → trend flips.
+- Price reaches the **original TP** level → trend stays.
+
+In inverted mode the trade's TP is the original SL level, so an inverted TP flips the trend.
+
+Exit labels show streaks from the trade's point of view: `TP(n)` = n-th TP in a row, `SL(n)` = n-th SL in a row. A TP resets the SL count and an SL resets the TP count.
+
+## State machine
+
+States: `WAITING` → `IN_TRADE` → `WAITING`.
+
+- **Reset bar**: start bar, or the bar where the last trade exited.
+- **WAITING (uptrend)**: Top = highest high since the reset bar (inclusive). Levels recomputed each bar. Entry arms only from the bar **after** the reset bar.
+- **Trigger (uptrend)**: `low ≤ EMA` → LONG. **Trigger (downtrend)**: `high ≥ EMA` → SHORT.
+- On trigger: freeze Entry, SL, TP, Top. Fire one alert.
+- **IN_TRADE**: from the bar after entry, check the bar's high/low against TP and SL.
+  - Trade TP / SL hit → reset (trend per "Trend and streaks").
+  - Both in one bar → treat as the trade's SL (conservative).
+- No alerts on exit (Binance handles TP/SL orders).
+
+## Starting direction
+
+- `Start mode = Auto` (default): starts on the first bar with a valid EMA; direction = close above EMA → uptrend, else downtrend.
+- `Start mode = Manual`: inputs `Start date` and `Start direction` (Auto / Long / Short). Bars before the start date are ignored. Auto again means price vs EMA at that bar.
+
+## EMA source
+
+`request.security(syminfo.tickerid, "1", ta.ema(close, 1560))` with no lookahead.
+
+- Realtime: live 1m EMA on every tick (used for alerts).
+- Historical: value at each 4h bar close → historical trade path is approximate. The manual start exists to correct the current state if needed.
+
+## Alert
+
+Fired with `alert()` once per entry. User creates a TradingView alert using "Any alert() function call" with their webhook URL.
+
+Format:
+
+```
+{symbol}(x{leverage}), {buy-plan|sell-plan}, ${risk:0.00}, market|{TP}|{SLPART}, {slot}, {userkey}
+```
+
+`SL format` input picks `{SLPART}`:
+
+| SL format | SLPART | Example |
+|---|---|---|
+| `(%)price` (default) | `({pct}%){price}` | `market|39471|(25%)59679` |
+| `% only` | `{pct}%` | `market|39471|25%` |
+| `price only` | `{price}` | `market|39471|59679` |
+
+Percent uses up to 2 decimals (`25`, `1.5`, `5.38`).
+
+Prices are rounded to the chart's tick size (`syminfo.mintick`).
+
+Realtime safety: a `varip` guard ensures one alert per trade even if the realtime bar recalculates on later ticks.
+
+## Inputs
+
+| Group | Input | Default |
+|---|---|---|
+| EMA | Length | 1560 |
+| EMA | Timeframe | 1 |
+| Fib | Entry ratio | 1.382 |
+| Fib | SL ratio | 2.618 |
+| Risk | RR (TP multiple) | 1.0 |
+| Risk | Minimum SL % | 1.0 |
+| Risk | TP at higher high / lower low | on |
+| Risk | SL lookback (bars) | 500 |
+| Mode | Inverted trade | off |
+| Start | Start mode | Auto |
+| Start | Start date | — |
+| Start | Start direction | Auto |
+| Webhook | Symbol label | BTCUSDT |
+| Webhook | Leverage | 100 |
+| Webhook | Risk per trade ($) | 40 |
+| Webhook | SL format | (%)price |
+| Webhook | Slot | (text) |
+| Webhook | User key | (text) |
+| Visuals | 1m EMA line, Entry markers, TP(n)/SL(n) labels, Past trade lines, Live fib levels, Live entry/SL/TP lines, SL candle marker, Info table | all on |
+
+## Visuals
+
+- 1m EMA 1560 line, colored by trend.
+- Live (current setup or open trade): horizontal lines for Top/Bottom (0), 1.0, 1.382 (entry), 2.618, SL, TP, with labels.
+- History: entry markers (triangles), `TP(n)` / `SL(n)` exit labels, past trade lines.
+- Info table: trend, mode/side, state, Top, Entry, fib 2.618, SL (with %), TP, basis (SL candle / fib / min %, TP RR / higher high), streak, alert message.
+- Every item has its own toggle in the Visuals group.
+
+## Out of scope
+
+- Strategy/backtest, exit alerts, multiple concurrent trades.
+
+## Verification
+
+1. Compiles in the TradingView Pine Editor with no errors.
+2. Values on the live chart are consistent with the math above (Entry = EMA, 2.618 / SL / TP relationships).
+3. Info table message matches the webhook format.

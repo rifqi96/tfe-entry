@@ -1,0 +1,60 @@
+# TFE Entry
+
+TradingView Pine Script v6 indicator. Trend-based fib extension entry where the 1.382 level sits on the 1-minute EMA 1560. Sends a webhook-ready alert when price touches the entry.
+
+- **Uptrend:** LONG when price drops to the EMA. **Downtrend:** SHORT when price rises to the EMA.
+- **SL:** the most recent 4h candle whose range touches the 2.618 level. Longs use its low, shorts its high. If no candle touches it, SL falls back to the 2.618 level. If the SL ends up closer than **Minimum SL %** (default 1%), it is pushed out to that %.
+- **TP:** Entry ± RR × SL distance (default 1:1). With **TP at higher high / lower low** on (the default), the TP moves out to the Top/Bottom when that is further away. RR isn't recalculated.
+- **Trend:** price reaching the original SL level flips the trend. Price reaching the original TP level keeps it.
+- **Inverted trade** (off by default): same entry, opposite side, TP and SL swapped. The SL % sent is the original TP distance *before* the higher high / lower low adjustment, e.g. `(10%)60000` where 60000 is actually 12% away.
+- Exit labels count streaks: `TP(1)`, `TP(2)`, … and `SL(1)`, `SL(2)`, … A TP resets the SL count and an SL resets the TP count.
+
+Full design: [docs/specs/2026-12-09-tfe-entry-design.md](docs/specs/2026-12-09-tfe-entry-design.md)
+
+## Install
+
+1. Open a **4h** chart (e.g. BTCUSD / BTCUSDT).
+2. Pine Editor → paste [tfe-entry.pine](tfe-entry.pine) → **Save** → **Add to chart**.
+3. Fill in **Webhook** settings: symbol label, leverage, risk $, SL format, slot, user key.
+
+## Alert (webhook)
+
+1. Create Alert → Condition: **TFE Entry** → **Any alert() function call**.
+2. Notifications → Webhook URL → your endpoint.
+3. Leave the message box alone. The script builds the message itself:
+
+```
+BTCUSDT(x100), buy-plan, $40.00, market|50806|(5.38%)45505, 1, yourkey
+```
+
+**SL format** input:
+
+| Option | Sends |
+|---|---|
+| `(%)price` (default) | `market|50806|(5.38%)45505` |
+| `% only` | `market|50806|5.38%` |
+| `price only` | `market|50806|45505` |
+
+One alert fires per trade, at the tick where price touches the EMA. Exits send no alert, because the TP/SL orders sit on Binance.
+
+## Visuals
+
+Each item has its own toggle under **Visuals**:
+- 1m EMA line
+- entry markers
+- TP(n)/SL(n) labels
+- past trade lines
+- live fib levels
+- live entry/SL/TP lines
+- SL candle marker
+- info table
+
+## Start mode
+
+- **Auto** (default): starts on the first bar with an EMA value. Direction comes from price vs EMA.
+- **Manual:** set a start date and direction (Auto / Long / Short). Use this if the trend the script worked out doesn't match what you see.
+
+## Limits
+
+- On past bars the 1m EMA is only known at each 4h close, so the past trade path is an estimate. Live alerts use the real 1m EMA on every tick.
+- How far back the script can run depends on how much 1m history TradingView provides.
