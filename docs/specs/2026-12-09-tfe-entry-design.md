@@ -70,7 +70,7 @@ In inverted mode the trade's TP is the original SL level, so an inverted TP flip
 
 Exit labels show streaks from the trade's point of view: `TP(n)` = n-th TP in a row, `SL(n)` = n-th SL in a row. A TP resets the SL count and an SL resets the TP count.
 
-Stepped risk (`Increase risk after each SL`, off by default): the risk sent for a new trade is `Risk per trade × (SL streak + 1)`, using the SL streak at entry. Base $100: $100, $200 after SL(1), $300 after SL(2), … A TP resets the streak, so the next trade is back to base. The risk is frozen with the trade. The streak is the one the indicator works out from chart history, and it restarts when the alert is created or re-saved.
+Stepped risk (`Increase risk after each SL`, off by default): the risk sent for a new trade is the sum of all losses in the current SL streak plus one base, i.e. `Risk per trade × 2^(SL streak)`, using the SL streak at entry. Base $100: $100, $200 after SL(1), $400 after SL(2) (100 + 200 + 100), $800 after SL(3), … A TP resets the streak, so the next trade is back to base. The risk is frozen with the trade. The streak is the one the indicator works out from chart history, and it restarts when the alert is created or re-saved.
 
 ## State machine
 

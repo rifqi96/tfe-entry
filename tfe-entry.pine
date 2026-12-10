@@ -37,7 +37,7 @@ grpHook     = "Webhook"
 symbolLabel = input.string("BTCUSDT", "Symbol label", group = grpHook)
 leverage    = input.int(100, "Leverage", minval = 1, group = grpHook)
 riskUsd     = input.float(40.0, "Risk per trade ($)", minval = 0.0, step = 1.0, group = grpHook)
-riskStep    = input.bool(false, "Increase risk after each SL", group = grpHook, tooltip = "Each SL in a row adds one 'Risk per trade' to the next trade: base, 2× base, 3× base, … A TP resets it to base.\nExample with $100: after SL(1) → $200, after SL(2) → $300.\nThe streak is the one the indicator works out from chart history.")
+riskStep    = input.bool(false, "Increase risk after each SL", group = grpHook, tooltip = "After an SL, the next trade risks all losses in the current SL streak plus one 'Risk per trade', so it doubles: base, 2×, 4×, 8×, … A TP resets it to base.\nExample with $100: $100, after SL(1) $200, after SL(2) $400 (100 + 200 + 100), after SL(3) $800.\nThe streak is the one the indicator works out from chart history.")
 slFormat    = input.string("(%)price", "SL format", options = ["(%)price", "% only", "price only"], group = grpHook, tooltip = "(%)price → market|TP|(1.25%)46162\n% only → market|TP|1.25%\nprice only → market|TP|46162")
 slot        = input.string("1", "Slot", group = grpHook)
 userKey     = input.string("", "User key", group = grpHook)
@@ -138,8 +138,9 @@ f_msg(Plan p, bool masked = false) =>
     symbolLabel + "(x" + str.tostring(leverage) + "), " + (p.side == 1 ? "buy-plan" : "sell-plan") + ", $" + str.tostring(p.risk, "0.00") + ", market|" + f_px(p.tp) + "|" + slStr + ", " + (masked ? "***" : slot) + ", " + (masked ? "***" : userKey)
 
 // Risk $ for the next trade given the current SL streak.
+// Stepped: sum of the streak's losses + base = base × 2^streak (100, 200, 400, 800, …).
 f_risk(int streak) =>
-    riskStep ? riskUsd * (streak + 1) : riskUsd
+    riskStep ? riskUsd * math.pow(2, streak) : riskUsd
 
 f_basis(Plan p) =>
     string s1 = p.minUsed ? "min " + str.tostring(minSlPct) + "%" : na(p.slTime) ? "fib " + str.tostring(slRatio) : "candle " + str.format_time(p.slTime, "dd MMM HH:mm", "UTC") + " UTC"

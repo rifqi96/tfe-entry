@@ -10,7 +10,7 @@ TradingView Pine Script v6 indicator. Trend-based fib extension entry where the 
   - **On (default):** the SL % stays at the original 1:1 distance, whatever the RR or the higher-high adjustment. E.g. RR 2 → `(5.57%)53560`, where 53560 is actually 11.14% away.
   - **Off:** the SL % follows RR (RR × original SL %): `(11.14%)53560`.
 - Exit labels count streaks: `TP(1)`, `TP(2)`, … and `SL(1)`, `SL(2)`, … A TP resets the SL count and an SL resets the TP count.
-- **Increase risk after each SL** (off by default): each SL in a row adds one base risk to the next trade. Base $100 → $100, after SL(1) $200, after SL(2) $300, after SL(3) $400, … A TP resets it to $100. The table's **Risk** row shows the amount and the multiple.
+- **Increase risk after each SL** (off by default): after an SL, the next trade risks all losses in the current SL streak plus one base, so the risk doubles. Base $100 → $100, after SL(1) $200, after SL(2) $400 (100 + 200 + 100), after SL(3) $800 (100 + 200 + 400 + 100), … A TP resets it to $100. The table's **Risk** row shows the amount and the multiple.
 
 Full design: [docs/specs/2026-12-09-tfe-entry-design.md](docs/specs/2026-12-09-tfe-entry-design.md)
 
