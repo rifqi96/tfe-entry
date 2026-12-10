@@ -53,6 +53,21 @@ showSlCandle = input.bool(true, "SL candle marker", group = grpVis)
 showTbl      = input.bool(true, "Info table", group = grpVis)
 hideSecrets  = input.bool(true, "Hide slot & user key in table", group = grpVis, active = showTbl, tooltip = "Masks slot and user key as *** in the table preview only. The alert always sends the real values.")
 
+grpRows    = "Table rows"
+rowTrend   = input.bool(true, "Trend", group = grpRows, inline = "r1", active = showTbl)
+rowMode    = input.bool(true, "Mode", group = grpRows, inline = "r1", active = showTbl)
+rowState   = input.bool(true, "State", group = grpRows, inline = "r1", active = showTbl)
+rowExt     = input.bool(true, "Top / Bottom", group = grpRows, inline = "r2", active = showTbl)
+rowEntry   = input.bool(true, "Entry", group = grpRows, inline = "r2", active = showTbl)
+rowFib     = input.bool(true, "Fib SL level", group = grpRows, inline = "r2", active = showTbl)
+rowSl      = input.bool(true, "SL", group = grpRows, inline = "r3", active = showTbl)
+rowTp      = input.bool(true, "TP", group = grpRows, inline = "r3", active = showTbl)
+rowBasis   = input.bool(true, "Basis", group = grpRows, inline = "r3", active = showTbl)
+rowStreak  = input.bool(true, "Streak", group = grpRows, inline = "r4", active = showTbl)
+rowRisk    = input.bool(true, "Risk", group = grpRows, inline = "r4", active = showTbl)
+rowMsg     = input.bool(true, "Alert message", group = grpRows, inline = "r4", active = showTbl)
+rowEntryAt = input.bool(true, "Entry bar", group = grpRows, inline = "r5", active = showTbl)
+
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
 
@@ -244,9 +259,12 @@ f_level(int x1, int x2, float y, string txt, color col, string sty) =>
     liveLines.push(line.new(x1, y, x2, y, color = col, style = sty, width = 1))
     liveLabels.push(label.new(x2, y, txt + " (" + f_px(y) + ")", style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.small))
 
-f_row(int r, string k, string v, color vc) =>
-    info.cell(0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    info.cell(1, r, v, text_color = vc, text_size = size.small, text_halign = text.align_left)
+// Draws the row at index 'r' when 'show' is on; returns the next free row index (shown rows stay packed).
+f_row(int r, bool show, string k, string v, color vc) =>
+    if show
+        info.cell(0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+        info.cell(1, r, v, text_color = vc, text_size = size.small, text_halign = text.align_left)
+    show ? r + 1 : r
 
 if barstate.islast
     for ln in liveLines
@@ -280,16 +298,17 @@ if barstate.islast
 
     if showTbl and trend != 0
         bool hasD = not na(d)
-        f_row(0, "Trend", trend == 1 ? "UP" : "DOWN", trend == 1 ? color.lime : color.red)
-        f_row(1, "Mode", (invert ? "Inverted" : "Normal") + (hasD ? (d.side == 1 ? " · LONG" : " · SHORT") : ""), invert ? color.orange : color.white)
-        f_row(2, "State", inTrade ? "IN TRADE" : hasD ? "WAITING" : "WAITING (no valid setup)", inTrade ? color.aqua : color.white)
-        f_row(3, trend == 1 ? "Top (0)" : "Bottom (0)", hasD ? f_px(d.ext) : f_px(ext), color.white)
-        f_row(4, "Entry (" + str.tostring(entryRatio) + " = EMA)", hasD ? f_px(d.entry) : f_px(ema), color.yellow)
-        f_row(5, "Fib " + str.tostring(slRatio), hasD ? f_px(d.fib) : "-", color.orange)
-        f_row(6, "SL", hasD ? f_px(d.sl) + " (" + f_pct(d.slPct) + ")" : "-", color.red)
-        f_row(7, "TP", hasD ? f_px(d.tp) : "-", color.lime)
-        f_row(8, "Basis", hasD ? f_basis(d) : "-", color.silver)
-        f_row(9, "Streak", "TP(" + str.tostring(tpStreak) + ") · SL(" + str.tostring(slStreak) + ")", color.white)
-        f_row(10, "Risk", hasD ? "$" + str.tostring(d.risk, "0.00") + (riskStep and riskUsd > 0 ? " (" + str.tostring(d.risk / riskUsd, "#") + "× base)" : "") : "-", color.white)
-        f_row(11, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d, hideSecrets) : "-", color.white)
-        f_row(12, "Entry bar", inTrade ? str.format_time(t.entryTime, "yyyy-MM-dd HH:mm", "UTC") + " UTC" : "-", color.silver)
+        int  r    = 0
+        r := f_row(r, rowTrend, "Trend", trend == 1 ? "UP" : "DOWN", trend == 1 ? color.lime : color.red)
+        r := f_row(r, rowMode, "Mode", (invert ? "Inverted" : "Normal") + (hasD ? (d.side == 1 ? " · LONG" : " · SHORT") : ""), invert ? color.orange : color.white)
+        r := f_row(r, rowState, "State", inTrade ? "IN TRADE" : hasD ? "WAITING" : "WAITING (no valid setup)", inTrade ? color.aqua : color.white)
+        r := f_row(r, rowExt, trend == 1 ? "Top (0)" : "Bottom (0)", hasD ? f_px(d.ext) : f_px(ext), color.white)
+        r := f_row(r, rowEntry, "Entry (" + str.tostring(entryRatio) + " = EMA)", hasD ? f_px(d.entry) : f_px(ema), color.yellow)
+        r := f_row(r, rowFib, "Fib " + str.tostring(slRatio), hasD ? f_px(d.fib) : "-", color.orange)
+        r := f_row(r, rowSl, "SL", hasD ? f_px(d.sl) + " (" + f_pct(d.slPct) + ")" : "-", color.red)
+        r := f_row(r, rowTp, "TP", hasD ? f_px(d.tp) : "-", color.lime)
+        r := f_row(r, rowBasis, "Basis", hasD ? f_basis(d) : "-", color.silver)
+        r := f_row(r, rowStreak, "Streak", "TP(" + str.tostring(tpStreak) + ") · SL(" + str.tostring(slStreak) + ")", color.white)
+        r := f_row(r, rowRisk, "Risk", hasD ? "$" + str.tostring(d.risk, "0.00") + (riskStep and riskUsd > 0 ? " (" + str.tostring(d.risk / riskUsd, "#") + "× base)" : "") : "-", color.white)
+        r := f_row(r, rowMsg, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d, hideSecrets) : "-", color.white)
+        r := f_row(r, rowEntryAt, "Entry bar", inTrade ? str.format_time(t.entryTime, "yyyy-MM-dd HH:mm", "UTC") + " UTC" : "-", color.silver)

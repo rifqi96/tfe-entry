@@ -53,6 +53,8 @@ Each item has its own toggle under **Visuals**:
 - info table
 - **Hide slot & user key in table** (on by default): the table's message preview shows `***` for slot and user key. The alert always sends the real values.
 
+Each info table row can be shown or hidden under **Table rows**: Trend, Mode, State, Top / Bottom, Entry, Fib SL level, SL, TP, Basis, Streak, Risk, Alert message, Entry bar (all on by default). Hidden rows leave no gaps. These are visual only and don't change what the alert sends.
+
 ## Start mode
 
 - **Auto** (default): starts on the first bar with an EMA value. Direction comes from price vs EMA.
