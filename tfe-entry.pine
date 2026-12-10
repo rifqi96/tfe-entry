@@ -50,6 +50,7 @@ showFib      = input.bool(true, "Live fib levels (0 / 1 / 2.618)", group = grpVi
 showLevels   = input.bool(true, "Live entry / SL / TP lines", group = grpVis)
 showSlCandle = input.bool(true, "SL candle marker", group = grpVis)
 showTbl      = input.bool(true, "Info table", group = grpVis)
+hideSecrets  = input.bool(true, "Hide slot & user key in table", group = grpVis, active = showTbl, tooltip = "Masks slot and user key as *** in the table preview only. The alert always sends the real values.")
 
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
@@ -114,9 +115,10 @@ f_px(float x) =>
 f_pct(float p) =>
     str.tostring(p, "#.##") + "%"
 
-f_msg(Plan p) =>
+// 'masked' replaces slot and user key with *** (table preview only).
+f_msg(Plan p, bool masked = false) =>
     string slStr = slFormat == "(%)price" ? "(" + f_pct(p.slPct) + ")" + f_px(p.sl) : slFormat == "% only" ? f_pct(p.slPct) : f_px(p.sl)
-    symbolLabel + "(x" + str.tostring(leverage) + "), " + (p.side == 1 ? "buy-plan" : "sell-plan") + ", $" + str.tostring(riskUsd, "0.00") + ", market|" + f_px(p.tp) + "|" + slStr + ", " + slot + ", " + userKey
+    symbolLabel + "(x" + str.tostring(leverage) + "), " + (p.side == 1 ? "buy-plan" : "sell-plan") + ", $" + str.tostring(riskUsd, "0.00") + ", market|" + f_px(p.tp) + "|" + slStr + ", " + (masked ? "***" : slot) + ", " + (masked ? "***" : userKey)
 
 f_basis(Plan p) =>
     string s1 = p.minUsed ? "min " + str.tostring(minSlPct) + "%" : na(p.slTime) ? "fib " + str.tostring(slRatio) : "candle " + str.format_time(p.slTime, "dd MMM HH:mm", "UTC") + " UTC"
@@ -280,5 +282,5 @@ if barstate.islast
         f_row(7, "TP", hasD ? f_px(d.tp) : "-", color.lime)
         f_row(8, "Basis", hasD ? f_basis(d) : "-", color.silver)
         f_row(9, "Streak", "TP(" + str.tostring(tpStreak) + ") · SL(" + str.tostring(slStreak) + ")", color.white)
-        f_row(10, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d) : "-", color.white)
+        f_row(10, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d, hideSecrets) : "-", color.white)
         f_row(11, "Entry bar", inTrade ? str.format_time(t.entryTime, "yyyy-MM-dd HH:mm", "UTC") + " UTC" : "-", color.silver)

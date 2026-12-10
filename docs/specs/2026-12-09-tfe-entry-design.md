@@ -143,6 +143,7 @@ Realtime safety: a `varip` guard ensures one alert per trade even if the realtim
 | Webhook | Slot | (text) |
 | Webhook | User key | (text) |
 | Visuals | 1m EMA line, Entry markers, TP(n)/SL(n) labels, Past trade lines, Live fib levels, Live entry/SL/TP lines, SL candle marker, Info table | all on |
+| Visuals | Hide slot & user key in table | on |
 
 ## Visuals
 
@@ -151,6 +152,7 @@ Realtime safety: a `varip` guard ensures one alert per trade even if the realtim
 - History: entry markers (triangles), `TP(n)` / `SL(n)` exit labels, past trade lines.
 - Info table: trend, mode/side, state, Top, Entry, fib 2.618, SL (with %), TP, basis (SL candle / fib / min %, TP RR / higher high), streak, alert message.
 - Every item has its own toggle in the Visuals group.
+- `Hide slot & user key in table` (default on) masks slot and user key as `***` in the table's message preview. Alerts always send the real values.
 
 ## Out of scope
 

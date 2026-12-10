@@ -50,6 +50,7 @@ Each item has its own toggle under **Visuals**:
 - live entry/SL/TP lines
 - SL candle marker
 - info table
+- **Hide slot & user key in table** (on by default): the table's message preview shows `***` for slot and user key. The alert always sends the real values.
 
 ## Start mode
 
