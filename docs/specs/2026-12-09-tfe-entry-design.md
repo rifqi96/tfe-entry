@@ -159,9 +159,20 @@ Realtime safety: a `varip` guard ensures one alert per trade even if the realtim
 - `Hide slot & user key in table` (default on) masks slot and user key as `***` in the table's message preview. Alerts always send the real values.
 - Every table row has its own toggle in the `Table rows` group. Shown rows are packed top-down, so hidden rows leave no gaps.
 
+## Strategy version
+
+`tfe-entry-strategy.pine` reuses the trend, fib, SL, TP, inverted and stepped-risk rules, with no webhook.
+
+- Orders: at each bar close while waiting, cancel and re-place one entry at the current EMA, with `strategy.exit` at the plan's TP and SL. Limit order when the trade side equals the trend (price comes to the EMA from the favourable side), stop order otherwise (inverted).
+- Fills drive the engine: a position appearing (or a trade closing in the same bar) marks the entry with the resting plan; a closed trade is a TP when its exit price is nearer the TP than the SL. Streaks, trend flip and Top/Bottom reset then follow the indicator's rules.
+- Size: `Sent SL % (bot)` → risk $ ÷ (entry × slPct / 100); `SL price` → risk $ ÷ |entry − SL|.
+- Defaults: initial capital 10,000, commission 0.05% per order, margin 1% long/short, no pyramiding.
+- Table (bottom-right): trend/state, mode and sizing, trades (TP/SL), win rate, net P/L, max drawdown, current streak, longest SL streak, max risk used, next risk, first trade date, equity.
+- Known difference: orders are placed at a bar close and fill on a later bar, so entries can be one bar later than the indicator's historical touch.
+
 ## Out of scope
 
-- Strategy/backtest, exit alerts, multiple concurrent trades.
+- Exit alerts, multiple concurrent trades.
 
 ## Verification
 

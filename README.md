@@ -60,7 +60,24 @@ Each info table row can be shown or hidden under **Table rows**: Trend, Mode, St
 - **Auto** (default): starts on the first bar with an EMA value. Direction comes from price vs EMA.
 - **Manual:** set a start date and direction (Auto / Long / Short). Use this if the trend the script worked out doesn't match what you see.
 
+## Backtest (strategy version)
+
+[tfe-entry-strategy.pine](tfe-entry-strategy.pine) is a strategy with the same trend / fib / SL / TP engine and no webhook. Use it to see how the settings would have done; keep using the indicator for live alerts.
+
+1. Pine Editor → new strategy → paste [tfe-entry-strategy.pine](tfe-entry-strategy.pine) → **Save** → **Add to chart** on the 4h chart.
+2. Copy the indicator's settings into it (same input names), then open the **Strategy Tester** tab.
+
+How it trades:
+
+- At each 4h close it places a resting entry at the 1m EMA with the plan's TP and SL: a limit order in normal mode, a stop order in inverted mode.
+- **Size from**: `Sent SL % (bot)` (default) sizes like the bot, risk $ ÷ (entry × SL % in the alert). In inverted mode the real SL can be further than that %, so a loss can be more than the risk $. `SL price` sizes from the real SL price.
+- Doubling risk after each SL works the same as in the indicator.
+- Defaults: $10,000 capital, 0.05% fee per side (Binance taker), 1% margin (100x). Change them under **Properties**.
+- Its stats table (bottom-right) adds what the Strategy Tester doesn't show: longest SL streak, max risk used, next trade's risk and the first trade's date.
+
+It places the order at the bar close and fills on the next bar, so a trade can land one bar later than the indicator's label. Small differences from the indicator are expected.
+
 ## Limits
 
 - On past bars the 1m EMA is only known at each 4h close, so the past trade path is an estimate. Live alerts use the real 1m EMA on every tick.
-- How far back the script can run depends on how much 1m history TradingView provides.
+- How far back the script can run depends on how much 1m history TradingView provides. On BTCUSD 4h the backtest starts in early October 2026 (about 2 months).

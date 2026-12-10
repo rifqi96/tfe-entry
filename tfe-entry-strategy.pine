@@ -1,0 +1,201 @@
+//@version=6
+// TFE Entry Strategy — backtest of the TFE Entry indicator: same trend / fib / SL / TP engine, no webhook.
+// Orders: at each bar close a resting entry is placed at the 1m EMA (the 1.382 level) with the plan's TP and SL.
+//   The entry is a limit order when price comes to the EMA from the trade side (normal mode), a stop order otherwise (inverted).
+// Size: risk $ ÷ SL distance. "Sent SL % (bot)" sizes from the SL % in the alert, like the bot; "SL price" from the real SL price.
+// Defaults: Binance futures taker fee 0.05% per side, 1% margin (100x). Change them under Properties.
+strategy("TFE Entry Strategy - by rifqi96", "TFE-S", overlay = true, max_bars_back = 1000, initial_capital = 10000, currency = currency.USD, commission_type = strategy.commission.percent, commission_value = 0.05, margin_long = 1, margin_short = 1, pyramiding = 0)
+
+// ───────────── Inputs (names match the indicator) ─────────────
+grpEma = "EMA"
+emaLen = input.int(1560, "EMA length", minval = 1, group = grpEma)
+emaTf  = input.timeframe("1", "EMA timeframe", group = grpEma)
+
+grpFib     = "Fib"
+entryRatio = input.float(1.382, "Entry ratio", minval = 0.001, step = 0.001, group = grpFib)
+slRatio    = input.float(2.618, "SL ratio", minval = 0.001, step = 0.001, group = grpFib)
+
+grpRisk    = "Risk"
+rr         = input.float(1.0, "Reward : Risk (TP multiple)", minval = 0.1, step = 0.1, group = grpRisk)
+minSlPct   = input.float(1.0, "Minimum SL %", minval = 0.0, step = 0.1, group = grpRisk, tooltip = "If the SL is closer than this % from entry, it is pushed out to this %.")
+useHH      = input.bool(true, "TP at higher high / lower low", group = grpRisk, tooltip = "Uptrend: if the RR TP is below the Top (fib 0), the Top becomes the TP.\nDowntrend: if the RR TP is above the Bottom, the Bottom becomes the TP.")
+slLookback = input.int(500, "SL candle lookback (bars)", minval = 1, maxval = 999, group = grpRisk)
+
+grpMode = "Mode"
+invert    = input.bool(false, "Inverted trade", group = grpMode, tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.")
+invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, active = invert, tooltip = "On: the SL % sent is the original 1:1 TP distance (= original SL %). The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %).")
+
+grpStart  = "Start"
+startMode = input.string("Auto", "Start mode", options = ["Auto", "Manual"], group = grpStart, tooltip = "Auto: start on the first bar with an EMA value, direction = price vs EMA.\nManual: start at the date below with the chosen direction.")
+startTime = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Start date", group = grpStart, active = startMode == "Manual")
+startDir  = input.string("Auto", "Start direction", options = ["Auto", "Long", "Short"], group = grpStart, active = startMode == "Manual", tooltip = "Trend direction on the start bar. Auto = price vs EMA.")
+
+grpSize  = "Sizing"
+riskUsd  = input.float(40.0, "Risk per trade ($)", minval = 0.0, step = 1.0, group = grpSize)
+riskStep = input.bool(false, "Increase risk after each SL", group = grpSize, tooltip = "After an SL, the next trade risks all losses in the current SL streak plus one 'Risk per trade', so it doubles: base, 2×, 4×, 8×, … A TP resets it to base.")
+sizeMode = input.string("Sent SL % (bot)", "Size from", options = ["Sent SL % (bot)", "SL price"], group = grpSize, tooltip = "Sent SL % (bot): size = risk $ ÷ (entry × SL % in the alert), like the bot. In inverted mode the real SL can be further than that %, so a loss can exceed the risk $.\nSL price: size = risk $ ÷ |entry − SL price|, so a loss is always about the risk $.")
+
+grpVis  = "Visuals"
+showEma = input.bool(true, "1m EMA line", group = grpVis)
+showTbl = input.bool(true, "Stats table", group = grpVis)
+
+// ───────────── Data ─────────────
+ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
+
+// ───────────── Types ─────────────
+type Plan
+    int   tr          // trend the plan was built for: 1 up, -1 down
+    int   side        // trade side: 1 long, -1 short (opposite of tr when inverted)
+    float entry
+    float tp
+    float sl
+    float slPct       // SL % the alert would send
+    float risk        // risk $
+    float qty
+    float ext
+    int   extBar
+    int   entryBar
+
+// ───────────── Helpers (same as the indicator) ─────────────
+f_findSl(float level, bool isLong, int lookback) =>
+    float sl  = level
+    int   off = na
+    int   n   = math.min(lookback, bar_index)
+    if n >= 1
+        for i = 1 to n
+            if low[i] <= level and high[i] >= level
+                sl  := isLong ? low[i] : high[i]
+                off := i
+                break
+    [sl, off]
+
+f_plan(int tr, float extP, int extB, float entry) =>
+    float unit  = tr * (extP - entry) / entryRatio
+    float fib   = extP - tr * slRatio * unit
+    [cSl, off]  = f_findSl(fib, tr == 1, slLookback)
+    float rawD  = math.abs(entry - cSl)
+    float dist  = math.max(rawD, entry * minSlPct / 100)
+    float oSl   = entry - tr * dist
+    float tpRaw = entry + tr * rr * dist
+    bool  hh    = useHH and (tr == 1 ? extP > tpRaw : extP < tpRaw)
+    float oTp   = hh ? extP : tpRaw
+    Plan.new(tr = tr, side = invert ? -tr : tr, entry = entry, tp = invert ? oSl : oTp, sl = invert ? oTp : oSl, slPct = (invert and not invAnchor ? rr * dist : dist) / entry * 100, ext = extP, extBar = extB)
+
+// Stepped: sum of the streak's losses + base = base × 2^streak.
+f_risk(int streak) =>
+    riskStep ? riskUsd * math.pow(2, streak) : riskUsd
+
+f_usd(float x) =>
+    (x < 0 ? "-$" : "$") + str.tostring(math.abs(x), "#,##0.00")
+
+// ───────────── State ─────────────
+var int   trend       = 0
+var bool  inTrade     = false
+var int   resetBar    = na
+var float ext         = na
+var int   extBar      = na
+var Plan  t           = na     // open trade
+var Plan  pend        = na     // resting entry order
+var int   tpStreak    = 0
+var int   slStreak    = 0
+var int   lastCt      = 0
+var int   maxSlStreak = 0
+var float maxRisk     = 0.0
+var int   nTp         = 0
+var int   nSl         = 0
+
+// ───────────── Start ─────────────
+bool startNow = trend == 0 and not na(ema) and (startMode == "Auto" or time >= startTime)
+if startNow
+    string d = startMode == "Manual" ? startDir : "Auto"
+    trend    := d == "Long" ? 1 : d == "Short" ? -1 : close >= ema ? 1 : -1
+    resetBar := bar_index
+    ext      := trend == 1 ? high : low
+    extBar   := bar_index
+
+// ───────────── Engine (driven by the broker emulator's fills) ─────────────
+int  ct        = strategy.closedtrades
+bool closedNow = ct > lastCt
+
+if trend != 0
+    // 1) The resting entry filled during this bar.
+    if not inTrade and not na(pend) and (strategy.position_size != 0 or closedNow)
+        t          := pend
+        t.entryBar := bar_index
+        inTrade    := true
+        pend       := na
+        maxRisk    := math.max(maxRisk, t.risk)
+
+    // 2) The open trade closed during this bar (possibly the same bar it opened).
+    if inTrade and closedNow
+        float xp     = strategy.closedtrades.exit_price(ct - 1)
+        bool  isTp   = math.abs(xp - t.tp) < math.abs(xp - t.sl)
+        if isTp
+            tpStreak += 1
+            slStreak := 0
+            nTp      += 1
+        else
+            slStreak += 1
+            tpStreak := 0
+            nSl      += 1
+            maxSlStreak := math.max(maxSlStreak, slStreak)
+        label.new(bar_index, xp, isTp ? "TP(" + str.tostring(tpStreak) + ")" : "SL(" + str.tostring(slStreak) + ")", style = xp >= t.entry ? label.style_label_down : label.style_label_up, color = isTp ? color.new(color.green, 15) : color.new(color.red, 15), textcolor = color.white, size = size.small)
+        // Trend follows price: the original SL level was reached → flip.
+        if invert ? isTp : not isTp
+            trend := -trend
+        inTrade  := false
+        resetBar := bar_index
+        ext      := trend == 1 ? high : low
+        extBar   := bar_index
+    else if not inTrade
+        if trend == 1 ? high > ext : low < ext
+            ext    := trend == 1 ? high : low
+            extBar := bar_index
+
+    // 3) Waiting: (re)place the resting entry at the current EMA for the next bar.
+    if not inTrade
+        strategy.cancel_all()
+        pend := na
+        if not na(ema) and trend * (ext - ema) > 0
+            Plan  p     = f_plan(trend, ext, extBar, ema)
+            p.risk     := f_risk(slStreak)
+            float sizeD = sizeMode == "SL price" ? math.abs(p.entry - p.sl) : p.entry * p.slPct / 100
+            p.qty      := sizeD > 0 ? p.risk / sizeD : na
+            if p.qty > 0
+                bool   lim = p.side == trend    // price comes down to a long / up to a short → limit; otherwise stop
+                string id  = p.side == 1 ? "Long" : "Short"
+                strategy.entry(id, p.side == 1 ? strategy.long : strategy.short, p.qty, limit = lim ? p.entry : na, stop = lim ? na : p.entry)
+                strategy.exit("Exit", id, limit = p.tp, stop = p.sl)
+                pend := p
+
+lastCt := ct
+
+// ───────────── Visuals ─────────────
+color trendCol = trend == 1 ? color.yellow : trend == -1 ? color.fuchsia : color.gray
+plot(showEma ? ema : na, "1m EMA", trendCol, 2)
+
+// Bottom-right so it doesn't cover the indicator's top-right table.
+var table info = table.new(position.bottom_right, 2, 12, color.new(color.black, 20), color.gray, 1, color.gray, 1)
+
+f_row(int r, string k, string v, color vc) =>
+    info.cell(0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    info.cell(1, r, v, text_color = vc, text_size = size.small, text_halign = text.align_left)
+
+// Strategies don't run on the open bar until it closes, so also draw on the last closed bar.
+if (barstate.islast or barstate.islastconfirmedhistory) and showTbl
+    int   n     = nTp + nSl
+    float net   = strategy.netprofit
+    string first = strategy.closedtrades > 0 ? str.format_time(strategy.closedtrades.entry_time(0), "yyyy-MM-dd", "UTC") : "-"
+    Plan  cur   = inTrade ? t : pend
+    f_row(0, "Trend · State", (trend == 1 ? "UP" : trend == -1 ? "DOWN" : "-") + " · " + (inTrade ? "IN TRADE" : na(pend) ? "WAITING (no setup)" : "ORDER @ " + str.tostring(math.round_to_mintick(pend.entry))), trend == 1 ? color.lime : color.red)
+    f_row(1, "Mode", (invert ? "Inverted" : "Normal") + " · size from " + sizeMode, invert ? color.orange : color.white)
+    f_row(2, "Trades (TP / SL)", str.tostring(n) + " (" + str.tostring(nTp) + " / " + str.tostring(nSl) + ")", color.white)
+    f_row(3, "Win rate", n > 0 ? str.tostring(100.0 * nTp / n, "#.#") + "%" : "-", color.white)
+    f_row(4, "Net P/L", f_usd(net), net >= 0 ? color.lime : color.red)
+    f_row(5, "Max drawdown", f_usd(strategy.max_drawdown), color.red)
+    f_row(6, "Streak now", "TP(" + str.tostring(tpStreak) + ") · SL(" + str.tostring(slStreak) + ")", color.white)
+    f_row(7, "Longest SL streak", str.tostring(maxSlStreak), maxSlStreak >= 4 ? color.orange : color.white)
+    f_row(8, "Max risk used", f_usd(maxRisk), color.white)
+    f_row(9, inTrade ? "Risk (open trade)" : "Risk (next trade)", na(cur) ? f_usd(f_risk(slStreak)) : f_usd(cur.risk), color.white)
+    f_row(10, "First trade", first, color.silver)
+    f_row(11, "Equity", f_usd(strategy.equity), color.white)
