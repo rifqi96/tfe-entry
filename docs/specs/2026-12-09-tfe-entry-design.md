@@ -70,6 +70,8 @@ In inverted mode the trade's TP is the original SL level, so an inverted TP flip
 
 Exit labels show streaks from the trade's point of view: `TP(n)` = n-th TP in a row, `SL(n)` = n-th SL in a row. A TP resets the SL count and an SL resets the TP count.
 
+Stepped risk (`Increase risk after each SL`, off by default): the risk sent for a new trade is `Risk per trade × (SL streak + 1)`, using the SL streak at entry. Base $100: $100, $200 after SL(1), $300 after SL(2), … A TP resets the streak, so the next trade is back to base. The risk is frozen with the trade. The streak is the one the indicator works out from chart history, and it restarts when the alert is created or re-saved.
+
 ## State machine
 
 States: `WAITING` → `IN_TRADE` → `WAITING`.
@@ -139,6 +141,7 @@ Realtime safety: a `varip` guard ensures one alert per trade even if the realtim
 | Webhook | Symbol label | BTCUSDT |
 | Webhook | Leverage | 100 |
 | Webhook | Risk per trade ($) | 40 |
+| Webhook | Increase risk after each SL | off |
 | Webhook | SL format | (%)price |
 | Webhook | Slot | (text) |
 | Webhook | User key | (text) |
@@ -150,7 +153,7 @@ Realtime safety: a `varip` guard ensures one alert per trade even if the realtim
 - 1m EMA 1560 line, colored by trend.
 - Live (current setup or open trade): horizontal lines for Top/Bottom (0), 1.0, 1.382 (entry), 2.618, SL, TP, with labels.
 - History: entry markers (triangles), `TP(n)` / `SL(n)` exit labels, past trade lines.
-- Info table: trend, mode/side, state, Top, Entry, fib 2.618, SL (with %), TP, basis (SL candle / fib / min %, TP RR / higher high), streak, alert message.
+- Info table: trend, mode/side, state, Top, Entry, fib 2.618, SL (with %), TP, basis (SL candle / fib / min %, TP RR / higher high), streak, risk $ (with multiple when stepped risk is on), alert message.
 - Every item has its own toggle in the Visuals group.
 - `Hide slot & user key in table` (default on) masks slot and user key as `***` in the table's message preview. Alerts always send the real values.
 

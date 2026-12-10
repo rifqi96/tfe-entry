@@ -37,6 +37,7 @@ grpHook     = "Webhook"
 symbolLabel = input.string("BTCUSDT", "Symbol label", group = grpHook)
 leverage    = input.int(100, "Leverage", minval = 1, group = grpHook)
 riskUsd     = input.float(40.0, "Risk per trade ($)", minval = 0.0, step = 1.0, group = grpHook)
+riskStep    = input.bool(false, "Increase risk after each SL", group = grpHook, tooltip = "Each SL in a row adds one 'Risk per trade' to the next trade: base, 2× base, 3× base, … A TP resets it to base.\nExample with $100: after SL(1) → $200, after SL(2) → $300.\nThe streak is the one the indicator works out from chart history.")
 slFormat    = input.string("(%)price", "SL format", options = ["(%)price", "% only", "price only"], group = grpHook, tooltip = "(%)price → market|TP|(1.25%)46162\n% only → market|TP|1.25%\nprice only → market|TP|46162")
 slot        = input.string("1", "Slot", group = grpHook)
 userKey     = input.string("", "User key", group = grpHook)
@@ -63,6 +64,7 @@ type Plan
     float tp          // trade TP (sent)
     float sl          // trade SL price (sent)
     float slPct       // trade SL % (sent)
+    float risk        // risk $ (sent)
     float oTp         // original TP level (after higher high / lower low)
     float oSl         // original SL level (after minimum SL %)
     float ext         // Top / Bottom (fib 0)
@@ -118,7 +120,11 @@ f_pct(float p) =>
 // 'masked' replaces slot and user key with *** (table preview only).
 f_msg(Plan p, bool masked = false) =>
     string slStr = slFormat == "(%)price" ? "(" + f_pct(p.slPct) + ")" + f_px(p.sl) : slFormat == "% only" ? f_pct(p.slPct) : f_px(p.sl)
-    symbolLabel + "(x" + str.tostring(leverage) + "), " + (p.side == 1 ? "buy-plan" : "sell-plan") + ", $" + str.tostring(riskUsd, "0.00") + ", market|" + f_px(p.tp) + "|" + slStr + ", " + (masked ? "***" : slot) + ", " + (masked ? "***" : userKey)
+    symbolLabel + "(x" + str.tostring(leverage) + "), " + (p.side == 1 ? "buy-plan" : "sell-plan") + ", $" + str.tostring(p.risk, "0.00") + ", market|" + f_px(p.tp) + "|" + slStr + ", " + (masked ? "***" : slot) + ", " + (masked ? "***" : userKey)
+
+// Risk $ for the next trade given the current SL streak.
+f_risk(int streak) =>
+    riskStep ? riskUsd * (streak + 1) : riskUsd
 
 f_basis(Plan p) =>
     string s1 = p.minUsed ? "min " + str.tostring(minSlPct) + "%" : na(p.slTime) ? "fib " + str.tostring(slRatio) : "candle " + str.format_time(p.slTime, "dd MMM HH:mm", "UTC") + " UTC"
@@ -200,6 +206,7 @@ if trend != 0 and not startNow
                 Plan  p     = f_plan(trend, fExt, fExtB, entry)
                 p.entryBar  := bar_index
                 p.entryTime := time
+                p.risk      := f_risk(slStreak)
                 if barstate.isrealtime and not rtLocked
                     rtTime   := time
                     rtEntry  := entry
@@ -231,7 +238,7 @@ if showHist and (tradeTp or tradeSl)
 // ───────────── Live setup / open trade ─────────────
 var array<line>  liveLines  = array.new<line>()
 var array<label> liveLabels = array.new<label>()
-var table        info       = table.new(position.top_right, 2, 12, color.new(color.black, 20), color.gray, 1, color.gray, 1)
+var table        info       = table.new(position.top_right, 2, 13, color.new(color.black, 20), color.gray, 1, color.gray, 1)
 
 f_level(int x1, int x2, float y, string txt, color col, string sty) =>
     liveLines.push(line.new(x1, y, x2, y, color = col, style = sty, width = 1))
@@ -248,7 +255,7 @@ if barstate.islast
         lb.delete()
     liveLines.clear()
     liveLabels.clear()
-    info.clear(0, 0, 1, 11)
+    info.clear(0, 0, 1, 12)
 
     Plan d = na
     if trend != 0
@@ -256,6 +263,7 @@ if barstate.islast
             d := t
         else if not na(ema) and trend * (ext - ema) > 0
             d := f_plan(trend, ext, extBar, ema)
+            d.risk := f_risk(slStreak)
 
     if not na(d)
         int x2 = bar_index + 10
@@ -282,5 +290,6 @@ if barstate.islast
         f_row(7, "TP", hasD ? f_px(d.tp) : "-", color.lime)
         f_row(8, "Basis", hasD ? f_basis(d) : "-", color.silver)
         f_row(9, "Streak", "TP(" + str.tostring(tpStreak) + ") · SL(" + str.tostring(slStreak) + ")", color.white)
-        f_row(10, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d, hideSecrets) : "-", color.white)
-        f_row(11, "Entry bar", inTrade ? str.format_time(t.entryTime, "yyyy-MM-dd HH:mm", "UTC") + " UTC" : "-", color.silver)
+        f_row(10, "Risk", hasD ? "$" + str.tostring(d.risk, "0.00") + (riskStep and riskUsd > 0 ? " (" + str.tostring(d.risk / riskUsd, "#") + "× base)" : "") : "-", color.white)
+        f_row(11, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d, hideSecrets) : "-", color.white)
+        f_row(12, "Entry bar", inTrade ? str.format_time(t.entryTime, "yyyy-MM-dd HH:mm", "UTC") + " UTC" : "-", color.silver)
