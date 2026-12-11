@@ -163,6 +163,13 @@ varip float rtEntry  = na
 varip float rtExt    = na
 varip int   rtExtBar = na
 
+// Join bar: the bar that was already open when this script started (chart opened, or alert created/re-saved, mid-bar).
+// Its earlier ticks were never seen live, so it uses the bar-range rule like history, and only alerts on a live touch.
+varip int joinTime = na
+if barstate.isrealtime and na(joinTime)
+    joinTime := time
+bool joinBar = barstate.isrealtime and time == joinTime
+
 // ───────────── Start ─────────────
 bool startNow = trend == 0 and not na(ema) and (startMode == "Auto" or time >= startTime)
 if startNow
@@ -212,9 +219,11 @@ if trend != 0 and not startNow
         if bar_index > resetBar and not na(ema)
             bool  rtLocked = barstate.isrealtime and rtTime == time
             float unit     = trend * (ext - ema) / entryRatio
-            // Historical bars only know the EMA at bar close, so use the bar range.
-            // Realtime uses the live tick price against the live EMA.
-            bool touch = barstate.isrealtime ? (trend == 1 ? close <= ema : close >= ema) : (trend == 1 ? low <= ema : high >= ema)
+            // Historical bars only know the EMA at bar close, so use the bar range (also on the join bar).
+            // Other realtime bars use the live tick price against the live EMA.
+            bool tickTouch  = trend == 1 ? close <= ema : close >= ema
+            bool rangeTouch = trend == 1 ? low <= ema : high >= ema
+            bool touch      = barstate.isrealtime and not joinBar ? tickTouch : rangeTouch
             if rtLocked or (unit > 0 and touch)
                 float entry = rtLocked ? rtEntry : ema
                 float fExt  = rtLocked ? rtExt : ext
@@ -228,7 +237,9 @@ if trend != 0 and not startNow
                     rtEntry  := entry
                     rtExt    := fExt
                     rtExtBar := fExtB
-                    alert(f_msg(p), alert.freq_all)
+                    // On the join bar a touch from before the script started is marked as entered, but not alerted.
+                    if not joinBar or tickTouch
+                        alert(f_msg(p), alert.freq_all)
                 t          := p
                 inTrade    := true
                 tradeLong  := p.side == 1

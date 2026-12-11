@@ -80,4 +80,5 @@ It places the order at the bar close and fills on the next bar, so a trade can l
 ## Limits
 
 - On past bars the 1m EMA is only known at each 4h close, so the past trade path is an estimate. Live alerts use the real 1m EMA on every tick.
+- If the chart is opened, an input changed, or the alert saved while a 4h bar is in progress, that bar is checked like a past bar (its high/low vs the EMA), so the state matches a reload. An entry that happened before that moment is shown as IN TRADE but is not alerted late.
 - How far back the script can run depends on how much 1m history TradingView provides. On BTCUSD 4h the backtest starts in early October 2026 (about 2 months).

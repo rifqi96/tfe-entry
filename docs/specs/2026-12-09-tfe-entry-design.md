@@ -121,6 +121,8 @@ Prices are rounded to the chart's tick size (`syminfo.mintick`).
 
 Realtime safety: a `varip` guard ensures one alert per trade even if the realtime bar recalculates on later ticks.
 
+Join bar: the bar that is already open when the script starts (chart opened, input changed, or alert created/re-saved mid-bar). The script never saw that bar's earlier ticks, so on it the touch uses the historical bar-range rule (low/high vs EMA). That keeps the state the same as after a reload. An entry found this way is marked as entered but only sends an alert if price is touching the EMA at that tick; a touch that happened before the script started is not alerted late. Later bars use the live tick rule.
+
 ## Inputs
 
 | Group | Input | Default |
