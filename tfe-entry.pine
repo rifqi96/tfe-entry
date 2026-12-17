@@ -5,7 +5,8 @@
 //       pushed out to at least "Minimum SL %" from entry.
 // TP  = Entry ± RR × SL distance, or the Top/Bottom if that is further ("TP at higher high / lower low").
 // Inverted trade: same entry, opposite side, TP and SL swapped.
-// Trade direction Long only / Short only: every setup is traded on that side; a setup against it is traded inverted.
+// Trade direction Long only / Short only: every setup is traded on that side; a setup against it is traded inverted
+// (Inverted trade is then greyed out, as it has no effect).
 // Trend follows price: reaching the original SL level flips the trend, reaching the original TP keeps it.
 // Alerts: create an alert with condition "Any alert() function call" and your webhook URL.
 indicator("TFE Entry - by rifqi96", "TFE", overlay = true, max_bars_back = 1000, max_lines_count = 500, max_labels_count = 500)
@@ -26,7 +27,8 @@ useHH      = input.bool(true, "TP at higher high / lower low", group = grpRisk, 
 slLookback = input.int(500, "SL candle lookback (bars)", minval = 1, maxval = 999, group = grpRisk)
 
 grpMode = "Mode"
-invert    = input.bool(false, "Inverted trade", group = grpMode, tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.")
+tradeDir  = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Long & Short: the side follows the trend and the Inverted trade setting.\nLong only / Short only: every setup is traded on that side, and Inverted trade is greyed out (it has no effect). A setup whose normal side matches is traded normally; one against it is traded inverted (TP and SL swapped, SL % per the anchor setting).\nExample, Long only: uptrend → normal long, downtrend → inverted long.")
+invert    = input.bool(false, "Inverted trade", group = grpMode, active = tradeDir == "Long & Short", tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.\nOnly used with Trade direction = Long & Short.")
 invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, tooltip = "Applies to every inverted trade (Inverted trade on, or a Trade direction setup traded against the trend).\nOn: the SL % sent is the original 1:1 TP distance (= original SL %), whatever the RR and the higher high / lower low adjustment. The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %), still before the higher high / lower low adjustment.")
 
 grpStart  = "Start"
@@ -68,9 +70,6 @@ rowStreak  = input.bool(true, "Streak", group = grpRows, inline = "r4", active =
 rowRisk    = input.bool(true, "Risk", group = grpRows, inline = "r4", active = showTbl)
 rowMsg     = input.bool(true, "Alert message", group = grpRows, inline = "r4", active = showTbl)
 rowEntryAt = input.bool(true, "Entry bar", group = grpRows, inline = "r5", active = showTbl)
-
-// Declared last so earlier inputs keep their ids (saved chart values stay mapped); it still shows in the Mode group.
-tradeDir = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Long & Short: the side follows the trend and the Inverted trade setting.\nLong only / Short only: every setup is traded on that side, whatever the Inverted trade setting. A setup whose normal side matches is traded normally; one against it is traded inverted (TP and SL swapped, SL % per the anchor setting).\nExample, Long only: uptrend → normal long, downtrend → inverted long.")
 
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)

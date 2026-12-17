@@ -64,11 +64,11 @@ Off by default. Same entry, opposite side:
 `Long & Short` (default), `Long only`, `Short only`.
 
 - Long & Short: a setup is traded inverted when **Inverted trade** is on (unchanged behaviour).
-- Long only: uptrend setups are traded normally (long); downtrend setups are traded inverted (long). Inverted trade is ignored.
+- Long only: uptrend setups are traded normally (long); downtrend setups are traded inverted (long). Inverted trade is ignored and greyed out (`active = tradeDir == "Long & Short"`).
 - Short only: downtrend setups normally (short); uptrend setups inverted (short).
 - So a plan is inverted when `f_inv(tr)`: `Long only → tr == -1`, `Short only → tr == 1`, else `invert`. The plan stores it (`inv`), and the trend flip uses it: the original SL level is reached when an inverted trade hits TP or a normal trade hits SL.
 - The anchor SL % setting applies to every inverted trade, including the forced ones.
-- The input is declared after all other inputs so the existing inputs keep their ids; it is shown in the Mode group.
+- The input is declared first in the Mode group, before Inverted trade, because `active` can only use inputs declared above it. Moving it shifted the internal input ids; TradingView kept saved chart values (they were checked by name after the update).
 
 ## Trend and streaks
 

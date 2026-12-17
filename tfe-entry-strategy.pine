@@ -22,7 +22,8 @@ useHH      = input.bool(true, "TP at higher high / lower low", group = grpRisk, 
 slLookback = input.int(500, "SL candle lookback (bars)", minval = 1, maxval = 999, group = grpRisk)
 
 grpMode = "Mode"
-invert    = input.bool(false, "Inverted trade", group = grpMode, tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.")
+tradeDir  = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Long & Short: the side follows the trend and the Inverted trade setting.\nLong only / Short only: every setup is traded on that side, and Inverted trade is greyed out (it has no effect). A setup whose normal side matches is traded normally; one against it is traded inverted (TP and SL swapped).")
+invert    = input.bool(false, "Inverted trade", group = grpMode, active = tradeDir == "Long & Short", tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.\nOnly used with Trade direction = Long & Short.")
 invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, tooltip = "Applies to every inverted trade (Inverted trade on, or a Trade direction setup traded against the trend).\nOn: the SL % sent is the original 1:1 TP distance (= original SL %). The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %).")
 
 grpStart  = "Start"
@@ -38,9 +39,6 @@ sizeMode = input.string("Sent SL % (bot)", "Size from", options = ["Sent SL % (b
 grpVis  = "Visuals"
 showEma = input.bool(true, "1m EMA line", group = grpVis)
 showTbl = input.bool(true, "Stats table", group = grpVis)
-
-// Declared last so earlier inputs keep their ids; it still shows in the Mode group.
-tradeDir = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Long & Short: the side follows the trend and the Inverted trade setting.\nLong only / Short only: every setup is traded on that side, whatever the Inverted trade setting. A setup whose normal side matches is traded normally; one against it is traded inverted (TP and SL swapped).")
 
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
