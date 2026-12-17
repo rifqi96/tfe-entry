@@ -23,7 +23,7 @@ slLookback = input.int(500, "SL candle lookback (bars)", minval = 1, maxval = 99
 
 grpMode = "Mode"
 invert    = input.bool(false, "Inverted trade", group = grpMode, tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.")
-invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, active = invert, tooltip = "On: the SL % sent is the original 1:1 TP distance (= original SL %). The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %).")
+invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, tooltip = "Applies to every inverted trade (Inverted trade on, or a Trade direction setup traded against the trend).\nOn: the SL % sent is the original 1:1 TP distance (= original SL %). The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %).")
 
 grpStart  = "Start"
 startMode = input.string("Auto", "Start mode", options = ["Auto", "Manual"], group = grpStart, tooltip = "Auto: start on the first bar with an EMA value, direction = price vs EMA.\nManual: start at the date below with the chosen direction.")
@@ -40,7 +40,7 @@ showEma = input.bool(true, "1m EMA line", group = grpVis)
 showTbl = input.bool(true, "Stats table", group = grpVis)
 
 // Declared last so earlier inputs keep their ids; it still shows in the Mode group.
-tradeDir = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Which trade sides are traded. Applied to the trade side, after Inverted.\nSkipped trades place no orders but are still followed bar by bar (grey labels) so the trend keeps updating; they don't count in the TP/SL streak or the risk steps.")
+tradeDir = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Long & Short: the side follows the trend and the Inverted trade setting.\nLong only / Short only: every setup is traded on that side, whatever the Inverted trade setting. A setup whose normal side matches is traded normally; one against it is traded inverted (TP and SL swapped).")
 
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
@@ -49,6 +49,7 @@ ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead
 type Plan
     int   tr          // trend the plan was built for: 1 up, -1 down
     int   side        // trade side: 1 long, -1 short (opposite of tr when inverted)
+    bool  inv = false // traded inverted (Inverted trade, or forced by Trade direction)
     float entry
     float tp
     float sl
@@ -58,7 +59,6 @@ type Plan
     float ext
     int   extBar
     int   entryBar
-    bool  skip = false   // side not allowed by Trade direction: no orders, followed virtually
 
 // ───────────── Helpers (same as the indicator) ─────────────
 f_findSl(float level, bool isLong, int lookback) =>
@@ -73,6 +73,10 @@ f_findSl(float level, bool isLong, int lookback) =>
                 break
     [sl, off]
 
+// Is a setup in trend 'tr' traded inverted? Trade direction forces the side; otherwise the Inverted trade input decides.
+f_inv(int tr) =>
+    tradeDir == "Long only" ? tr == -1 : tradeDir == "Short only" ? tr == 1 : invert
+
 f_plan(int tr, float extP, int extB, float entry) =>
     float unit  = tr * (extP - entry) / entryRatio
     float fib   = extP - tr * slRatio * unit
@@ -83,14 +87,12 @@ f_plan(int tr, float extP, int extB, float entry) =>
     float tpRaw = entry + tr * rr * dist
     bool  hh    = useHH and (tr == 1 ? extP > tpRaw : extP < tpRaw)
     float oTp   = hh ? extP : tpRaw
-    Plan.new(tr = tr, side = invert ? -tr : tr, entry = entry, tp = invert ? oSl : oTp, sl = invert ? oTp : oSl, slPct = (invert and not invAnchor ? rr * dist : dist) / entry * 100, ext = extP, extBar = extB)
+    bool  inv   = f_inv(tr)
+    Plan.new(tr = tr, side = inv ? -tr : tr, inv = inv, entry = entry, tp = inv ? oSl : oTp, sl = inv ? oTp : oSl, slPct = (inv and not invAnchor ? rr * dist : dist) / entry * 100, ext = extP, extBar = extB)
 
 // Stepped: sum of the streak's losses + base = base × 2^streak.
 f_risk(int streak) =>
     riskStep ? riskUsd * math.pow(2, streak) : riskUsd
-
-f_allowed(int side) =>
-    tradeDir == "Long & Short" or (tradeDir == "Long only" ? side == 1 : side == -1)
 
 f_usd(float x) =>
     (x < 0 ? "-$" : "$") + str.tostring(math.abs(x), "#,##0.00")
@@ -110,7 +112,6 @@ var int   maxSlStreak = 0
 var float maxRisk     = 0.0
 var int   nTp         = 0
 var int   nSl         = 0
-var int   nSkip       = 0
 
 // ───────────── Start ─────────────
 bool startNow = trend == 0 and not na(ema) and (startMode == "Auto" or time >= startTime)
@@ -127,39 +128,18 @@ bool closedNow = ct > lastCt
 
 if trend != 0
     // 1) The resting entry filled during this bar.
-    if not inTrade and not na(pend) and not pend.skip and (strategy.position_size != 0 or closedNow)
+    if not inTrade and not na(pend) and (strategy.position_size != 0 or closedNow)
         t          := pend
         t.entryBar := bar_index
         inTrade    := true
         pend       := na
         maxRisk    := math.max(maxRisk, t.risk)
-    // 1b) Skipped side: no order, so follow it virtually when price reaches the entry (the indicator's rule).
-    else if not inTrade and not na(pend) and pend.skip and (pend.tr == 1 ? low <= pend.entry : high >= pend.entry)
-        t          := pend
-        t.entryBar := bar_index
-        inTrade    := true
-        pend       := na
 
-    // 2) The open trade closed during this bar: a real fill (possibly the bar it opened), or a virtual one from the next bar on.
-    bool  vExit = false
-    bool  vTp   = false
-    float vXp   = na
-    if inTrade and t.skip and bar_index > t.entryBar
-        bool tLong = t.side == 1
-        bool hitSl = tLong ? low <= t.sl : high >= t.sl
-        bool hitTp = tLong ? high >= t.tp : low <= t.tp
-        if hitSl or hitTp
-            vExit := true
-            vTp   := not hitSl            // both in one bar → SL, like the indicator
-            vXp   := hitSl ? t.sl : t.tp
-    bool realExit = inTrade and not t.skip and closedNow
-    if realExit or vExit
-        float xp     = realExit ? strategy.closedtrades.exit_price(ct - 1) : vXp
-        bool  isTp   = realExit ? math.abs(xp - t.tp) < math.abs(xp - t.sl) : vTp
-        // Streaks (and the risk steps) count only trades that were actually taken.
-        if t.skip
-            nSkip += 1
-        else if isTp
+    // 2) The open trade closed during this bar (possibly the same bar it opened).
+    if inTrade and closedNow
+        float xp     = strategy.closedtrades.exit_price(ct - 1)
+        bool  isTp   = math.abs(xp - t.tp) < math.abs(xp - t.sl)
+        if isTp
             tpStreak += 1
             slStreak := 0
             nTp      += 1
@@ -168,11 +148,9 @@ if trend != 0
             tpStreak := 0
             nSl      += 1
             maxSlStreak := math.max(maxSlStreak, slStreak)
-        string txt = t.skip ? (isTp ? "TP·skip" : "SL·skip") : isTp ? "TP(" + str.tostring(tpStreak) + ")" : "SL(" + str.tostring(slStreak) + ")"
-        color  bg  = t.skip ? color.new(color.gray, 40) : isTp ? color.new(color.green, 15) : color.new(color.red, 15)
-        label.new(bar_index, xp, txt, style = xp >= t.entry ? label.style_label_down : label.style_label_up, color = bg, textcolor = color.white, size = size.small)
+        label.new(bar_index, xp, isTp ? "TP(" + str.tostring(tpStreak) + ")" : "SL(" + str.tostring(slStreak) + ")", style = xp >= t.entry ? label.style_label_down : label.style_label_up, color = isTp ? color.new(color.green, 15) : color.new(color.red, 15), textcolor = color.white, size = size.small)
         // Trend follows price: the original SL level was reached → flip.
-        if invert ? isTp : not isTp
+        if t.inv ? isTp : not isTp
             trend := -trend
         inTrade  := false
         resetBar := bar_index
@@ -192,10 +170,7 @@ if trend != 0
             p.risk     := f_risk(slStreak)
             float sizeD = sizeMode == "SL price" ? math.abs(p.entry - p.sl) : p.entry * p.slPct / 100
             p.qty      := sizeD > 0 ? p.risk / sizeD : na
-            p.skip     := not f_allowed(p.side)
-            if p.skip
-                pend := p                        // followed virtually, no orders
-            else if p.qty > 0
+            if p.qty > 0
                 bool   lim = p.side == trend    // price comes down to a long / up to a short → limit; otherwise stop
                 string id  = p.side == 1 ? "Long" : "Short"
                 strategy.entry(id, p.side == 1 ? strategy.long : strategy.short, p.qty, limit = lim ? p.entry : na, stop = lim ? na : p.entry)
@@ -221,9 +196,10 @@ if (barstate.islast or barstate.islastconfirmedhistory) and showTbl
     float net   = strategy.netprofit
     string first = strategy.closedtrades > 0 ? str.format_time(strategy.closedtrades.entry_time(0), "yyyy-MM-dd", "UTC") : "-"
     Plan  cur   = inTrade ? t : pend
-    f_row(0, "Trend · State", (trend == 1 ? "UP" : trend == -1 ? "DOWN" : "-") + " · " + (inTrade ? (t.skip ? "FOLLOWING (skipped side)" : "IN TRADE") : na(pend) ? "WAITING (no setup)" : pend.skip ? "WAITING (will skip)" : "ORDER @ " + str.tostring(math.round_to_mintick(pend.entry))), trend == 1 ? color.lime : color.red)
-    f_row(1, "Mode", (invert ? "Inverted" : "Normal") + (tradeDir == "Long & Short" ? "" : " (" + tradeDir + ")") + " · size from " + sizeMode, invert ? color.orange : color.white)
-    f_row(2, "Trades (TP / SL)", str.tostring(n) + " (" + str.tostring(nTp) + " / " + str.tostring(nSl) + ")" + (nSkip > 0 ? " · " + str.tostring(nSkip) + " skipped" : ""), color.white)
+    f_row(0, "Trend · State", (trend == 1 ? "UP" : trend == -1 ? "DOWN" : "-") + " · " + (inTrade ? "IN TRADE" : na(pend) ? "WAITING (no setup)" : "ORDER @ " + str.tostring(math.round_to_mintick(pend.entry))), trend == 1 ? color.lime : color.red)
+    string modeTxt = tradeDir == "Long & Short" ? (invert ? "Inverted" : "Normal") : tradeDir + " (forced)"
+    f_row(1, "Mode", modeTxt + " · size from " + sizeMode, invert or tradeDir != "Long & Short" ? color.orange : color.white)
+    f_row(2, "Trades (TP / SL)", str.tostring(n) + " (" + str.tostring(nTp) + " / " + str.tostring(nSl) + ")", color.white)
     f_row(3, "Win rate", n > 0 ? str.tostring(100.0 * nTp / n, "#.#") + "%" : "-", color.white)
     f_row(4, "Net P/L", f_usd(net), net >= 0 ? color.lime : color.red)
     f_row(5, "Max drawdown", f_usd(strategy.max_drawdown), color.red)

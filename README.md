@@ -10,7 +10,7 @@ TradingView Pine Script v6 indicator. Trend-based fib extension entry where the 
   - **On (default):** the SL % stays at the original 1:1 distance, whatever the RR or the higher-high adjustment. E.g. RR 2 → `(5.57%)53560`, where 53560 is actually 11.14% away.
   - **Off:** the SL % follows RR (RR × original SL %): `(11.14%)53560`.
 - Exit labels count streaks: `TP(1)`, `TP(2)`, … and `SL(1)`, `SL(2)`, … A TP resets the SL count and an SL resets the TP count.
-- **Trade direction** (Mode group): `Long & Short` (default), `Long only` or `Short only`. It filters the trade side after Inverted, so with Inverted on, `Long only` takes the inverted longs. Skipped trades send no alert but are still followed on the chart (grey `L`/`S` markers and `TP·skip`/`SL·skip` labels), so the trend keeps updating the same way. They don't count in the TP/SL streak or the risk steps. The table shows `WAITING (will skip, no alert)` when the next setup is a skipped side.
+- **Trade direction** (Mode group): `Long & Short` (default), `Long only` or `Short only`. Long only / Short only force every trade to that side, whatever **Inverted trade** is set to. A setup whose normal side is the forced side is traded normally; a setup against it is traded inverted (TP and SL swapped, SL % per the anchor setting). Example, Long only: uptrend → normal long, downtrend → inverted long. Every trade sends an alert and counts in the TP/SL streak; the trend still flips when the original SL level is reached. The table's Mode row shows `Normal`/`Inverted` per setup plus the forced direction.
 - **Increase risk after each SL** (off by default): after an SL, the next trade risks all losses in the current SL streak plus one base, so the risk doubles. Base $100 → $100, after SL(1) $200, after SL(2) $400 (100 + 200 + 100), after SL(3) $800 (100 + 200 + 400 + 100), … A TP resets it to $100. The table's **Risk** row shows the amount and the multiple.
 
 Full design: [docs/specs/2026-12-09-tfe-entry-design.md](docs/specs/2026-12-09-tfe-entry-design.md)
@@ -73,7 +73,7 @@ How it trades:
 - At each 4h close it places a resting entry at the 1m EMA with the plan's TP and SL: a limit order in normal mode, a stop order in inverted mode.
 - **Size from**: `Sent SL % (bot)` (default) sizes like the bot, risk $ ÷ (entry × SL % in the alert). In inverted mode the real SL can be further than that %, so a loss can be more than the risk $. `SL price` sizes from the real SL price.
 - Doubling risk after each SL works the same as in the indicator.
-- **Trade direction** works the same as in the indicator: skipped sides place no orders but are followed bar by bar, and the table counts them as `N skipped`.
+- **Trade direction** works the same as in the indicator; the table's Mode row shows e.g. `Long only (forced)`.
 - Defaults: $10,000 capital, 0.05% fee per side (Binance taker), 1% margin (100x). Change them under **Properties**.
 - Its stats table (bottom-right) adds what the Strategy Tester doesn't show: longest SL streak, max risk used, next trade's risk and the first trade's date.
 

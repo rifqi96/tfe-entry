@@ -61,12 +61,13 @@ Off by default. Same entry, opposite side:
 
 ## Trade direction (mode)
 
-`Long & Short` (default), `Long only`, `Short only`. Applied to the trade side, after Inverted.
+`Long & Short` (default), `Long only`, `Short only`.
 
-- A setup whose side is not allowed is still entered and exited by the engine (same touch and TP/SL rules), so trend flips, Top/Bottom resets and later setups are the same as with `Long & Short`.
-- It sends no alert, is drawn grey (`L`/`S` markers, `TP·skip` / `SL·skip` labels) and draws no past-trade lines.
-- It does not change the TP/SL streak, so the stepped risk follows only alerted trades.
-- Table: Mode shows the direction when it isn't `Long & Short`; State shows `IN TRADE (skipped, no alert)` / `WAITING (will skip, no alert)`; Next alert shows `- (skipped by Trade direction)`.
+- Long & Short: a setup is traded inverted when **Inverted trade** is on (unchanged behaviour).
+- Long only: uptrend setups are traded normally (long); downtrend setups are traded inverted (long). Inverted trade is ignored.
+- Short only: downtrend setups normally (short); uptrend setups inverted (short).
+- So a plan is inverted when `f_inv(tr)`: `Long only → tr == -1`, `Short only → tr == 1`, else `invert`. The plan stores it (`inv`), and the trend flip uses it: the original SL level is reached when an inverted trade hits TP or a normal trade hits SL.
+- The anchor SL % setting applies to every inverted trade, including the forced ones.
 - The input is declared after all other inputs so the existing inputs keep their ids; it is shown in the Mode group.
 
 ## Trend and streaks
@@ -181,7 +182,6 @@ Join bar: the bar that is already open when the script starts (chart opened, inp
 - Size: `Sent SL % (bot)` → risk $ ÷ (entry × slPct / 100); `SL price` → risk $ ÷ |entry − SL|.
 - Defaults: initial capital 10,000, commission 0.05% per order, margin 1% long/short, no pyramiding.
 - Table (bottom-right): trend/state, mode and sizing, trades (TP/SL), win rate, net P/L, max drawdown, current streak, longest SL streak, max risk used, next risk, first trade date, equity.
-- Trade direction: a skipped side places no orders; it is followed virtually (entry when price reaches the plan's entry, exits from the next bar, SL first if both), so the trend path matches `Long & Short`. Skipped trades are counted separately and don't change the streak.
 - Known difference: orders are placed at a bar close and fill on a later bar, so entries can be one bar later than the indicator's historical touch.
 
 ## Out of scope
