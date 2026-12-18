@@ -43,7 +43,9 @@ BTCUSDT(x100), buy-plan, $40.00, market|50806|(5.38%)45505, 1, yourkey
 
 One alert fires per trade, at the tick where price touches the EMA. Exits send no alert, because the TP/SL orders sit on Binance.
 
-After a TP or SL, the next trade can start in the **same 4h candle**, as soon as price touches the EMA again. The **Entry bar** row shows the exact time and `live` for an entry the script caught live.
+After a TP or SL, the next trade can start in the **same 4h candle**, as soon as price touches the EMA again. The **Entry bar** row shows the entry time and `live` for an entry the script caught live.
+
+Entry, TP and SL are locked when the alert fires. After a chart reload or an alert restart, the script finds the same entry minute again in the 1-minute candles, so the levels come back the same apart from a small rounding difference (see [Limits](#limits)).
 
 ## Auto-stop
 
@@ -105,13 +107,14 @@ How it trades:
 - Defaults: $10,000 capital, 0.05% fee per side (Binance taker), 1% margin (100x). Change them under **Properties**.
 - Its stats table (bottom-right) adds what the Strategy Tester doesn't show: longest SL streak, max risk used, next trade's risk and the first trade's date.
 
-It places the order at the bar close and fills on the next bar, so a trade can land one bar later than the indicator's label. Small differences from the indicator are expected.
+It places the order at the 4h close with the EMA of that moment, and it can't exit and enter again in the same 4h candle like the indicator does, so a trade can land one bar later than the indicator's label. Small differences from the indicator are expected.
 
 ## Limits
 
 - TP and SL are judged from the chart's price, not from the bot's fills. Auto-stop, streaks and stepped risk all depend on this.
-- Two things in the same 4h candle (an entry and its exit, or an exit and the next entry) are only seen live. On past candles the order of prices inside the candle is unknown, so the second one is checked from the next candle. After a chart reload, or if TradingView restarts the alert, trades are rebuilt from past candles, so they can differ from what happened live.
+- After a chart reload, or if TradingView restarts the alert, trades are rebuilt from 1-minute candles. The entry is then the EMA at the end of the touch minute instead of at the exact tick. With EMA 1560 that differs by about 0.13% of the price move inside that minute (a $100 move → about $0.13), and TP/SL by a similar amount. Your real order is always the one the alert sent.
+- Inside a single minute the order of prices is unknown on past candles, so an exit or a new entry is checked from the next minute. Two events within the same minute can therefore differ from what happened live.
+- Without 1-minute data (or on a chart below 1m) past candles are checked as a whole, so the second of two events in one candle moves to the next candle.
 - **Count from** is as precise as one candle: an exit earlier in the same candle also counts.
-- On past bars the 1m EMA is only known at each 4h close, so the past trade path is an estimate. Live alerts use the real 1m EMA on every tick.
-- If the chart is opened, an input changed, or the alert saved while a 4h bar is in progress, the first check uses that bar's whole range so far (its high/low vs the EMA). An entry found by it happened before that moment, so it is shown as IN TRADE but is not alerted late. From the next tick on, the live rules apply.
+- If the chart is opened, an input changed, or the alert saved while a 4h bar is in progress, the first check goes through that bar's 1-minute candles so far. An entry found by it happened before that moment, so it is shown as IN TRADE but is not alerted late. From the next tick on, the live rules apply.
 - How far back the script can run depends on how much 1m history TradingView provides. On BTCUSD 4h the backtest starts in early October 2026 (about 2 months).

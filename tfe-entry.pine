@@ -86,6 +86,8 @@ rowEntryAt = input.bool(true, "Entry bar", group = grpRows, inline = "r5", activ
 
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
+// The 1m candles inside each chart bar, to see the order of prices on past bars.
+[mHi, mLo, mEma, mTime] = request.security_lower_tf(syminfo.tickerid, emaTf, [high, low, ta.ema(close, emaLen), time], ignore_invalid_timeframe = true, calc_bars_count = 100000)
 
 // ───────────── Types ─────────────
 // Fields are varip so a live trade keeps its values between ticks of an open bar.
@@ -110,7 +112,7 @@ type Plan
     varip bool  hhUsed  = false
     varip bool  muted   = false // entered after auto-stop: shown on the chart, not alerted
     varip int   entryBar
-    varip int   entryTime   // bar open time; the exact time for a live entry
+    varip int   entryTime   // the 1m candle of the entry; the exact time for a live entry
     varip bool  live    = false // entered on a live tick and alerted
 
 // A closed trade, kept until the bar ends so its drawings can be redrawn on every tick.
@@ -184,13 +186,11 @@ f_basis(Plan p) =>
     "orig SL: " + s1 + " | orig TP: " + s2
 
 // ───────────── State ─────────────
-// All varip: on past bars the script runs once per bar, on the live bar it carries on from tick to tick.
-// That keeps the real order of events, so a trade can close and the next one open within the same bar.
+// All varip: on the live bar the script carries on from tick to tick instead of starting the bar over.
 varip int   trend    = 0      // 1 = uptrend, -1 = downtrend, 0 = not started
 varip bool  inTrade  = false
 varip int   startBar = na
-varip int   resetBar = na     // start bar or last exit bar
-varip float ext      = na     // Top (uptrend) / Bottom (downtrend) since resetBar
+varip float ext      = na     // Top (uptrend) / Bottom (downtrend) since the start or the last exit
 varip int   extBar   = na
 varip Plan  t        = na     // frozen open trade
 varip int   tpStreak = 0
@@ -210,7 +210,7 @@ varip bool        barMuted   = false
 varip bool        stoppedNow = false
 varip array<Exit> barExits   = array.new<Exit>()
 
-// Prices seen since the previous run: the whole bar on the first run of a bar, only the new prices on later ticks.
+// Prices new since the previous run: the whole bar on the first run of a bar, only the new prices on later ticks.
 varip int   seenBar  = na
 varip float seenHi   = na
 varip float seenLo   = na
@@ -240,72 +240,81 @@ if startNow
     string d = startMode == "Manual" ? startDir : "Auto"
     trend    := d == "Long" ? 1 : d == "Short" ? -1 : close >= ema ? 1 : -1
     startBar := bar_index
-    resetBar := bar_index
     ext      := trend == 1 ? high : low
     extBar   := bar_index
 
 // ───────────── Engine ─────────────
+// The engine walks through prices in the order they happened, one step at a time:
+// - past bars and the first live run: one step per 1m candle inside the bar (the whole bar if there is no 1m data)
+// - live: one step per tick, with only the new prices
+// So a reload or an alert restart finds the same entry minute again, and with it the same entry, TP and SL.
+int   nMin  = na(mHi) ? 0 : mHi.size()
+bool  byMin = (not live or firstLive) and nMin > 0
+float barHi = na   // bar high / low up to the current step
+float barLo = na
 if trend != 0 and not startNow
-    bool entered = false
-    if not inTrade
-        if trend == 1 ? high > ext : low < ext
-            ext    := trend == 1 ? high : low
-            extBar := bar_index
-        // Past bars don't show the order of prices inside the bar, so they can only enter from the bar after an exit.
-        // Live ticks do, so a new entry is allowed in the same bar.
-        if (live ? bar_index > startBar : bar_index > resetBar) and not na(ema)
-            float unit = trend * (ext - ema) / entryRatio
-            // Past bars: the whole bar range against the EMA at the bar's close. Live: the new prices against the live EMA.
-            if unit > 0 and (trend == 1 ? loNow <= ema : hiNow >= ema)
-                t           := f_plan(trend, ext, extBar, ema)
-                t.entryBar  := bar_index
-                t.entryTime := live ? timenow : time
-                t.risk      := f_risk(slStreak)
-                t.muted     := stopped
-                t.live      := live and not firstLive and not stopped
-                inTrade     := true
-                entered     := true
-                barMuted    := stopped
-                if t.side == 1
-                    barLong  := true
+    for k = 0 to byMin ? nMin - 1 : 0
+        float sHi   = byMin ? mHi.get(k) : hiNow
+        float sLo   = byMin ? mLo.get(k) : loNow
+        float sEma  = byMin ? mEma.get(k) : ema
+        int   sTime = byMin ? mTime.get(k) : live ? timenow : time
+        barHi := byMin ? (k == 0 ? sHi : math.max(barHi, sHi)) : high
+        barLo := byMin ? (k == 0 ? sLo : math.min(barLo, sLo)) : low
+        bool entered = false
+        if not inTrade
+            if trend == 1 ? barHi > ext : barLo < ext
+                ext    := trend == 1 ? barHi : barLo
+                extBar := bar_index
+            if bar_index > startBar and not na(sEma)
+                float unit = trend * (ext - sEma) / entryRatio
+                if unit > 0 and (trend == 1 ? sLo <= sEma : sHi >= sEma)
+                    // Entry, TP and SL are set here once and stay fixed until the trade closes.
+                    t           := f_plan(trend, ext, extBar, sEma)
+                    t.entryBar  := bar_index
+                    t.entryTime := sTime
+                    t.risk      := f_risk(slStreak)
+                    t.muted     := stopped
+                    t.live      := live and not firstLive and not stopped
+                    inTrade     := true
+                    entered     := true
+                    barMuted    := stopped
+                    if t.side == 1
+                        barLong  := true
+                    else
+                        barShort := true
+                    if t.live
+                        alert(f_msg(t), alert.freq_all)
+        // Exits: from the step after the entry.
+        if inTrade and not entered
+            bool tLong = t.side == 1
+            bool hitSl = tLong ? sLo <= t.sl : sHi >= t.sl
+            bool hitTp = tLong ? sHi >= t.tp : sLo <= t.tp
+            if hitSl or hitTp
+                bool isTp = not hitSl            // both at once → SL (conservative)
+                if isTp
+                    tpStreak += 1
+                    slStreak := 0
                 else
-                    barShort := true
-                if t.live
-                    alert(f_msg(t), alert.freq_all)
-    // Exits: past bars from the bar after entry (whole bar range); live from the next tick (new prices only).
-    if inTrade and not entered and (live or bar_index > t.entryBar)
-        bool tLong = t.side == 1
-        bool hitSl = tLong ? loNow <= t.sl : hiNow >= t.sl
-        bool hitTp = tLong ? hiNow >= t.tp : loNow <= t.tp
-        if hitSl or hitTp
-            bool isTp = not hitSl            // both at once → SL (conservative)
-            if isTp
-                tpStreak += 1
-                slStreak := 0
-            else
-                slStreak += 1
-                tpStreak := 0
-            bool stopHere = false
-            if autoStop and not stopped and time_close > stopFrom
-                stopTpN += isTp ? 1 : 0
-                stopSlN := isTp ? 0 : stopSlN + 1
-                stopHere := (stopTp > 0 and stopTpN >= stopTp) or (stopSl > 0 and stopSlN >= stopSl)
-                if stopHere
-                    stopped    := true
-                    stoppedNow := true
-                    stopTxt    := isTp ? "TP(" + str.tostring(stopTpN) + ")" : "SL(" + str.tostring(stopSlN) + ")"
-                    stopTime   := time
-            string txt = (isTp ? "TP(" + str.tostring(tpStreak) : "SL(" + str.tostring(slStreak)) + ")" + (stopHere ? " STOP" : "")
-            barExits.push(Exit.new(entryBar = t.entryBar, entry = t.entry, tp = t.tp, sl = t.sl, px = isTp ? t.tp : t.sl, txt = txt, isTp = isTp, muted = t.muted))
-            // Trend follows price: the original SL level was reached → flip.
-            if t.inv ? isTp : not isTp
-                trend := -trend
-            inTrade  := false
-            if firstLive
-                wentLive := false   // still catching up: a re-entry on the next run isn't new either
-            resetBar := bar_index
-            ext      := trend == 1 ? high : low
-            extBar   := bar_index
+                    slStreak += 1
+                    tpStreak := 0
+                bool stopHere = false
+                if autoStop and not stopped and time_close > stopFrom
+                    stopTpN += isTp ? 1 : 0
+                    stopSlN := isTp ? 0 : stopSlN + 1
+                    stopHere := (stopTp > 0 and stopTpN >= stopTp) or (stopSl > 0 and stopSlN >= stopSl)
+                    if stopHere
+                        stopped    := true
+                        stoppedNow := true
+                        stopTxt    := isTp ? "TP(" + str.tostring(stopTpN) + ")" : "SL(" + str.tostring(stopSlN) + ")"
+                        stopTime   := time
+                string txt = (isTp ? "TP(" + str.tostring(tpStreak) : "SL(" + str.tostring(slStreak)) + ")" + (stopHere ? " STOP" : "")
+                barExits.push(Exit.new(entryBar = t.entryBar, entry = t.entry, tp = t.tp, sl = t.sl, px = isTp ? t.tp : t.sl, txt = txt, isTp = isTp, muted = t.muted))
+                // Trend follows price: the original SL level was reached → flip.
+                if t.inv ? isTp : not isTp
+                    trend := -trend
+                inTrade  := false
+                ext      := trend == 1 ? barHi : barLo
+                extBar   := bar_index
 
 // ───────────── Plots / history ─────────────
 color trendCol = trend == 1 ? color.yellow : trend == -1 ? color.fuchsia : color.gray
