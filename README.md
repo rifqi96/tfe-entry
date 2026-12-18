@@ -95,19 +95,29 @@ Each info table row can be shown or hidden under **Table rows**: Trend, Mode, St
 
 [tfe-entry-strategy.pine](tfe-entry-strategy.pine) is a strategy with the same trend / fib / SL / TP engine and no webhook. Use it to see how the settings would have done; keep using the indicator for live alerts.
 
-1. Pine Editor → new strategy → paste [tfe-entry-strategy.pine](tfe-entry-strategy.pine) → **Save** → **Add to chart** on the 4h chart.
+1. Pine Editor → new strategy → paste [tfe-entry-strategy.pine](tfe-entry-strategy.pine) → **Save** → **Add to chart** on a **5m chart**. It still uses 4h candles for the SL.
 2. Copy the indicator's settings into it (same input names), then open the **Strategy Tester** tab.
 
 How it trades:
 
-- At each 4h close it places a resting entry at the 1m EMA with the plan's TP and SL: a limit order in normal mode, a stop order in inverted mode.
+- At each chart bar close it places a resting entry at the 1m EMA with the plan's TP and SL: a limit order in normal mode, a stop order in inverted mode.
 - **Size from**: `Sent SL % (bot)` (default) sizes like the bot, risk $ ÷ (entry × SL % in the alert). In inverted mode the real SL can be further than that %, so a loss can be more than the risk $. `SL price` sizes from the real SL price.
 - Doubling risk after each SL works the same as in the indicator.
 - **Trade direction** works the same as in the indicator; the table's Mode row shows e.g. `Long only (forced)`.
 - Defaults: $10,000 capital, 0.05% fee per side (Binance taker), 1% margin (100x). Change them under **Properties**.
 - Its stats table (bottom-right) adds what the Strategy Tester doesn't show: longest SL streak, max risk used, next trade's risk and the first trade's date.
+- **Auto-stop** is not included: it only mutes alerts.
 
-It places the order at the 4h close with the EMA of that moment, and it can't exit and enter again in the same 4h candle like the indicator does, so a trade can land one bar later than the indicator's label. Small differences from the indicator are expected.
+**Why a 5m chart:** a strategy can only place orders at a chart bar's close.
+
+| Chart | Entry price | New trade in the same 4h candle as an exit |
+|---|---|---|
+| 5m | EMA at most 5 minutes old | Yes, from the next 5m bar |
+| 4h | EMA of the last 4h close | No, one candle later |
+
+On BTCUSD (Oct–Dec 2026) the 5m backtest had the same 30 trades as the indicator. On a 4h chart the table shows `Approximate: use a 5m chart`. How far back a 5m chart goes depends on your TradingView plan.
+
+**Candle timeframe** (default 4h) should be the timeframe you run the indicator on.
 
 ## Limits
 

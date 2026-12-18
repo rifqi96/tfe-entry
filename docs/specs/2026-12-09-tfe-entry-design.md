@@ -203,12 +203,15 @@ Moving, renaming or regrouping inputs can silently reset them to their defaults 
 
 `tfe-entry-strategy.pine` reuses the trend, fib, SL, TP, inverted and stepped-risk rules, with no webhook.
 
-- Orders: at each bar close while waiting, cancel and re-place one entry at the current EMA, with `strategy.exit` at the plan's TP and SL. Limit order when the trade side equals the trend (price comes to the EMA from the favourable side), stop order otherwise (inverted).
+- Chart: meant for 5m. `Candle timeframe` (default 240) sets the candles for the SL search, the start and the Top/Bottom after an exit, so they match the indicator on 4h. A chart timeframe above it stops with an error.
+- Candle list: candles from before the chart's first bar are requested once, later ones are built from chart bars. Returning the whole list on every bar exceeds Pine's memory limit.
+- Orders: at each chart bar close while waiting, cancel and re-place one entry at the current EMA, with `strategy.exit` at the plan's TP and SL. Limit order when the trade side equals the trend (price comes to the EMA from the favourable side), stop order otherwise (inverted).
 - Fills drive the engine: a position appearing (or a trade closing in the same bar) marks the entry with the resting plan; a closed trade is a TP when its exit price is nearer the TP than the SL. Streaks, trend flip and Top/Bottom reset then follow the indicator's rules.
 - Size: `Sent SL % (bot)` → risk $ ÷ (entry × slPct / 100); `SL price` → risk $ ÷ |entry − SL|.
 - Defaults: initial capital 10,000, commission 0.05% per order, margin 1% long/short, no pyramiding.
 - Table (bottom-right): trend/state, mode and sizing, trades (TP/SL), win rate, net P/L, max drawdown, current streak, longest SL streak, max risk used, next risk, first trade date, equity.
-- Known difference: orders are placed at a bar close and fill on a later bar, so entries can be one bar later than the indicator's historical touch.
+- Known difference: orders are placed at a chart bar close with the EMA of that moment and fill on a later chart bar. On 5m that is at most 5 minutes; on 4h a re-entry moves to the next candle.
+- Checked on BTCUSD, 11 Oct to 18 Dec 2026, 5m strategy against the 4h indicator: 30 of 30 trades with the same order and result, for Long & Short inverted (prices within $1) and Long only (within $2, the oldest $7). On a 4h chart the results are the same as before this change.
 
 ## Out of scope
 

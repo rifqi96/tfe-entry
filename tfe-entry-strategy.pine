@@ -1,6 +1,9 @@
 //@version=6
 // TFE Entry Strategy — backtest of the TFE Entry indicator: same trend / fib / SL / TP engine, no webhook.
-// Orders: at each bar close a resting entry is placed at the 1m EMA (the 1.382 level) with the plan's TP and SL.
+// Run it on a 5m chart: orders are placed at each chart bar close, so a small chart timeframe follows the live indicator closely
+//   (EMA near the touch, a new entry in the same 4h candle as an exit). On a 4h chart both are only approximate.
+//   The SL candles stay 4h on any chart timeframe ("Candle timeframe").
+// Orders: at each chart bar close a resting entry is placed at the 1m EMA (the 1.382 level) with the plan's TP and SL.
 //   The entry is a limit order when price comes to the EMA from the trade side (normal mode), a stop order otherwise (inverted).
 // Size: risk $ ÷ SL distance. "Sent SL % (bot)" sizes from the SL % in the alert, like the bot; "SL price" from the real SL price.
 // Defaults: Binance futures taker fee 0.05% per side, 1% margin (100x). Change them under Properties.
@@ -40,8 +43,61 @@ grpVis  = "Visuals"
 showEma = input.bool(true, "1m EMA line", group = grpVis)
 showTbl = input.bool(true, "Stats table", group = grpVis)
 
+grpCandle = "Candles"
+candleTf  = input.timeframe("240", "Candle timeframe", group = grpCandle, tooltip = "The timeframe the indicator runs on. SL candles and the start come from it. The chart timeframe must be the same or lower; 5m is closest to live.")
+
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
+
+if timeframe.in_seconds() > timeframe.in_seconds(candleTf)
+    runtime.error("The chart timeframe is higher than Candle timeframe. Use a 5m chart.")
+
+// Highs and lows of the closed candles, newest last. Candles from before the chart's first bar are requested once;
+// after that they are built from the chart bars (requesting the whole list on every bar hits the memory limit).
+f_oldCandles() =>
+    var array<float> hs = array.new<float>()
+    var array<float> ls = array.new<float>()
+    if barstate.isconfirmed
+        hs.push(high)
+        ls.push(low)
+        if hs.size() > slLookback
+            hs.shift()
+            ls.shift()
+    bool give = barstate.isconfirmed and bar_index % 6 == 0
+    [give ? hs : na, give ? ls : na]
+[oldHi, oldLo] = request.security(syminfo.tickerid, candleTf, f_oldCandles(), lookahead = barmerge.lookahead_off, calc_bars_count = 1500)
+
+var array<float> cHi = array.new<float>()
+var array<float> cLo = array.new<float>()
+var bool  seeded   = false
+var bool  listed   = true    // the candle in progress is already in the list
+var float candleHi = na      // high / low of the candle in progress, up to this chart bar
+var float candleLo = na
+
+f_addCandle(float h, float l) =>
+    cHi.push(h)
+    cLo.push(l)
+    if cHi.size() > slLookback
+        cHi.shift()
+        cLo.shift()
+
+if na(candleHi) or timeframe.change(candleTf)
+    if not listed
+        f_addCandle(candleHi, candleLo)    // its last chart bar was missing (no trades)
+    candleHi := high
+    candleLo := low
+    listed   := false
+else
+    candleHi := math.max(candleHi, high)
+    candleLo := math.min(candleLo, low)
+bool candleEnd = time_close == time_close(candleTf)
+if candleEnd
+    f_addCandle(candleHi, candleLo)
+    listed := true
+if not seeded and not na(oldHi) and candleEnd
+    cHi    := oldHi.copy()
+    cLo    := oldLo.copy()
+    seeded := true
 
 // ───────────── Types ─────────────
 type Plan
@@ -58,18 +114,17 @@ type Plan
     int   extBar
     int   entryBar
 
-// ───────────── Helpers (same as the indicator) ─────────────
-f_findSl(float level, bool isLong, int lookback) =>
-    float sl  = level
-    int   off = na
-    int   n   = math.min(lookback, bar_index)
-    if n >= 1
-        for i = 1 to n
-            if low[i] <= level and high[i] >= level
-                sl  := isLong ? low[i] : high[i]
-                off := i
+// ───────────── Helpers (same rules as the indicator) ─────────────
+// Low (long) / high (short) of the most recent closed candle whose range contains 'level', or 'level' if there is none.
+f_findSl(float level, bool isLong) =>
+    float sl = level
+    int   n  = cHi.size()
+    if n > 0
+        for i = n - 1 to 0
+            if cLo.get(i) <= level and cHi.get(i) >= level
+                sl := isLong ? cLo.get(i) : cHi.get(i)
                 break
-    [sl, off]
+    sl
 
 // Is a setup in trend 'tr' traded inverted? Trade direction forces the side; otherwise the Inverted trade input decides.
 f_inv(int tr) =>
@@ -78,7 +133,7 @@ f_inv(int tr) =>
 f_plan(int tr, float extP, int extB, float entry) =>
     float unit  = tr * (extP - entry) / entryRatio
     float fib   = extP - tr * slRatio * unit
-    [cSl, off]  = f_findSl(fib, tr == 1, slLookback)
+    float cSl   = f_findSl(fib, tr == 1)
     float rawD  = math.abs(entry - cSl)
     float dist  = math.max(rawD, entry * minSlPct / 100)
     float oSl   = entry - tr * dist
@@ -98,7 +153,6 @@ f_usd(float x) =>
 // ───────────── State ─────────────
 var int   trend       = 0
 var bool  inTrade     = false
-var int   resetBar    = na
 var float ext         = na
 var int   extBar      = na
 var Plan  t           = na     // open trade
@@ -112,12 +166,12 @@ var int   nTp         = 0
 var int   nSl         = 0
 
 // ───────────── Start ─────────────
-bool startNow = trend == 0 and not na(ema) and (startMode == "Auto" or time >= startTime)
+// At a candle close, like the indicator.
+bool startNow = trend == 0 and candleEnd and not na(ema) and (startMode == "Auto" or time(candleTf) >= startTime)
 if startNow
     string d = startMode == "Manual" ? startDir : "Auto"
     trend    := d == "Long" ? 1 : d == "Short" ? -1 : close >= ema ? 1 : -1
-    resetBar := bar_index
-    ext      := trend == 1 ? high : low
+    ext      := trend == 1 ? candleHi : candleLo
     extBar   := bar_index
 
 // ───────────── Engine (driven by the broker emulator's fills) ─────────────
@@ -151,15 +205,14 @@ if trend != 0
         if t.inv ? isTp : not isTp
             trend := -trend
         inTrade  := false
-        resetBar := bar_index
-        ext      := trend == 1 ? high : low
+        ext      := trend == 1 ? candleHi : candleLo
         extBar   := bar_index
     else if not inTrade
         if trend == 1 ? high > ext : low < ext
             ext    := trend == 1 ? high : low
             extBar := bar_index
 
-    // 3) Waiting: (re)place the resting entry at the current EMA for the next bar.
+    // 3) Waiting: (re)place the resting entry at the current EMA for the next chart bar (also right after an exit).
     if not inTrade
         strategy.cancel_all()
         pend := na
@@ -182,7 +235,7 @@ color trendCol = trend == 1 ? color.yellow : trend == -1 ? color.fuchsia : color
 plot(showEma ? ema : na, "1m EMA", trendCol, 2)
 
 // Bottom-right so it doesn't cover the indicator's top-right table.
-var table info = table.new(position.bottom_right, 2, 12, color.new(color.black, 20), color.gray, 1, color.gray, 1)
+var table info = table.new(position.bottom_right, 2, 13, color.new(color.black, 20), color.gray, 1, color.gray, 1)
 
 f_row(int r, string k, string v, color vc) =>
     info.cell(0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
@@ -207,3 +260,5 @@ if (barstate.islast or barstate.islastconfirmedhistory) and showTbl
     f_row(9, inTrade ? "Risk (open trade)" : "Risk (next trade)", na(cur) ? f_usd(f_risk(slStreak)) : f_usd(cur.risk), color.white)
     f_row(10, "First trade", first, color.silver)
     f_row(11, "Equity", f_usd(strategy.equity), color.white)
+    bool fine = timeframe.in_seconds() <= 900
+    f_row(12, "Chart", fine ? timeframe.period + "m · close to live" : "Approximate: use a 5m chart", fine ? color.silver : color.orange)
