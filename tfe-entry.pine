@@ -8,7 +8,9 @@
 // Trade direction Long only / Short only: every setup is traded on that side; a setup against it is traded inverted
 // (Inverted trade is then greyed out, as it has no effect).
 // Trend follows price: reaching the original SL level flips the trend, reaching the original TP keeps it.
+// Auto-stop: after N TPs or N SLs in a row (counted from a date), no more entry alerts are sent.
 // Alerts: create an alert with condition "Any alert() function call" and your webhook URL.
+//         "Auto-stopped" is a separate condition for a phone/app notification (no webhook).
 indicator("TFE Entry - by rifqi96", "TFE", overlay = true, max_bars_back = 1000, max_lines_count = 500, max_labels_count = 500)
 
 // ───────────── Inputs ─────────────
@@ -71,6 +73,12 @@ rowRisk    = input.bool(true, "Risk", group = grpRows, inline = "r4", active = s
 rowMsg     = input.bool(true, "Alert message", group = grpRows, inline = "r4", active = showTbl)
 rowEntryAt = input.bool(true, "Entry bar", group = grpRows, inline = "r5", active = showTbl)
 
+grpStop  = "Auto-stop"
+stopTp   = input.int(0, "Stop after TPs (0 = off)", minval = 0, group = grpStop, tooltip = "After this many TPs, no more entry alerts are sent. 1 = stop at the next TP. The open trade is not touched: its TP/SL went out with its entry.\nAn alert keeps the settings it was saved with: re-save it after changing these.")
+stopSl   = input.int(0, "Stop after SLs in a row (0 = off)", minval = 0, group = grpStop, tooltip = "After this many losses in a row, no more entry alerts are sent. Use it with 'Increase risk after each SL' to cap the doubling.")
+stopFrom = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Count from", group = grpStop, active = stopTp > 0 or stopSl > 0, tooltip = "Only trades that close after this moment count, including one that is already open. Set it to now when you turn auto-stop on, or to restart after a stop, then re-save the alert.\nPrecision is one chart bar: an exit earlier in the same bar also counts.")
+bool autoStop = stopTp > 0 or stopSl > 0
+
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)
 
@@ -94,6 +102,7 @@ type Plan
     int   slTime      // SL candle open time (na = fib fallback)
     bool  minUsed = false
     bool  hhUsed  = false
+    bool  muted   = false // entered after auto-stop: shown on the chart, not alerted
     int   entryBar
     int   entryTime
 
@@ -172,6 +181,22 @@ varip float rtEntry  = na
 varip float rtExt    = na
 varip int   rtExtBar = na
 
+// Live price range since a live entry, for exits in the entry bar itself (the bar's own high/low also covers the time before the entry).
+varip float rtHi     = na
+varip float rtLo     = na
+varip float rtSeenHi = na   // bar high / low at the previous tick
+varip float rtSeenLo = na
+// The first level hit live decides the exit, so a later hit of the other level in the same bar can't change it.
+varip int   rtExitTime = na
+varip bool  rtExitSl   = false
+
+// Auto-stop
+var bool   stopped  = false
+var int    stopTpN  = 0    // TPs since "Count from"
+var int    stopSlN  = 0    // SLs in a row since "Count from"
+var string stopTxt  = ""
+var int    stopTime = na
+
 // Join bar: the bar that was already open when this script started (chart opened, or alert created/re-saved, mid-bar).
 // Its earlier ticks were never seen live, so it uses the bar-range rule like history, and only alerts on a live touch.
 varip int joinTime = na
@@ -195,33 +220,10 @@ bool  tradeTp    = false
 bool  tradeSl    = false
 Plan  exitP      = na
 float exitPx     = na
+bool  stoppedNow = false
 
 if trend != 0 and not startNow
-    if inTrade
-        if bar_index > t.entryBar
-            bool tLong = t.side == 1
-            bool hitSl = tLong ? low <= t.sl : high >= t.sl
-            bool hitTp = tLong ? high >= t.tp : low <= t.tp
-            if hitSl or hitTp
-                tradeSl := hitSl            // both in one bar → SL (conservative)
-                tradeTp := not hitSl
-                exitP   := t
-                exitPx  := hitSl ? t.sl : t.tp
-                if tradeTp
-                    tpStreak += 1
-                    slStreak := 0
-                else
-                    slStreak += 1
-                    tpStreak := 0
-                // Trend follows price: the original SL level was reached → flip.
-                bool origSlHit = t.inv ? tradeTp : tradeSl
-                if origSlHit
-                    trend := -trend
-                inTrade  := false
-                resetBar := bar_index
-                ext      := trend == 1 ? high : low
-                extBar   := bar_index
-    else
+    if not inTrade
         if trend == 1 ? high > ext : low < ext
             ext    := trend == 1 ? high : low
             extBar := bar_index
@@ -241,30 +243,87 @@ if trend != 0 and not startNow
                 p.entryBar  := bar_index
                 p.entryTime := time
                 p.risk      := f_risk(slStreak)
+                p.muted     := stopped
                 if barstate.isrealtime and not rtLocked
                     rtTime   := time
                     rtEntry  := entry
                     rtExt    := fExt
                     rtExtBar := fExtB
+                    rtHi     := close
+                    rtLo     := close
+                    rtSeenHi := high
+                    rtSeenLo := low
                     // On the join bar a touch from before the script started is marked as entered, but not alerted.
-                    if not joinBar or tickTouch
+                    // After an auto-stop nothing is alerted.
+                    if (not joinBar or tickTouch) and not stopped
                         alert(f_msg(p), alert.freq_all)
                 t          := p
                 inTrade    := true
                 tradeLong  := p.side == 1
                 tradeShort := p.side == -1
+    if inTrade
+        // Exits count from the bar after entry. A live entry also exits in its own bar, using the prices seen since the entry.
+        bool sameBar  = bar_index == t.entryBar
+        bool liveSame = sameBar and barstate.isrealtime and rtTime == time
+        if liveSame
+            rtHi     := math.max(rtHi, high > rtSeenHi ? high : close)
+            rtLo     := math.min(rtLo, low < rtSeenLo ? low : close)
+            rtSeenHi := high
+            rtSeenLo := low
+        if not sameBar or liveSame
+            float hi       = liveSame ? rtHi : high
+            float lo       = liveSame ? rtLo : low
+            bool  tLong    = t.side == 1
+            bool  exLocked = barstate.isrealtime and rtExitTime == time
+            bool  hitSl    = exLocked ? rtExitSl : tLong ? lo <= t.sl : hi >= t.sl
+            bool  hitTp    = exLocked ? not rtExitSl : tLong ? hi >= t.tp : lo <= t.tp
+            if hitSl or hitTp
+                if barstate.isrealtime and not exLocked
+                    rtExitTime := time
+                    rtExitSl   := hitSl
+                tradeSl := hitSl            // both at once → SL (conservative)
+                tradeTp := not hitSl
+                exitP   := t
+                exitPx  := hitSl ? t.sl : t.tp
+                if tradeTp
+                    tpStreak += 1
+                    slStreak := 0
+                else
+                    slStreak += 1
+                    tpStreak := 0
+                if autoStop and not stopped and time_close > stopFrom
+                    stopTpN += tradeTp ? 1 : 0
+                    stopSlN := tradeTp ? 0 : stopSlN + 1
+                    if (stopTp > 0 and stopTpN >= stopTp) or (stopSl > 0 and stopSlN >= stopSl)
+                        stopped    := true
+                        stoppedNow := true
+                        stopTxt    := tradeTp ? "TP(" + str.tostring(stopTpN) + ")" : "SL(" + str.tostring(stopSlN) + ")"
+                        stopTime   := time
+                // Trend follows price: the original SL level was reached → flip.
+                bool origSlHit = t.inv ? tradeTp : tradeSl
+                if origSlHit
+                    trend := -trend
+                inTrade  := false
+                resetBar := bar_index
+                ext      := trend == 1 ? high : low
+                extBar   := bar_index
 
 // ───────────── Plots / history ─────────────
 color trendCol = trend == 1 ? color.yellow : trend == -1 ? color.fuchsia : color.gray
 plot(showEma ? ema : na, "1m EMA", trendCol, 2)
 
-plotshape(showEntries and tradeLong, "Long entry", shape.triangleup, location.belowbar, color.lime, size = size.small, text = "L", textcolor = color.lime)
-plotshape(showEntries and tradeShort, "Short entry", shape.triangledown, location.abovebar, color.red, size = size.small, text = "S", textcolor = color.red)
+// Trades after an auto-stop are grey: followed on the chart, not alerted.
+bool  mutedNow = (tradeLong or tradeShort) and stopped and not stoppedNow
+color longCol  = mutedNow ? color.gray : color.lime
+color shortCol = mutedNow ? color.gray : color.red
+plotshape(showEntries and tradeLong, "Long entry", shape.triangleup, location.belowbar, longCol, size = size.small, text = "L", textcolor = longCol)
+plotshape(showEntries and tradeShort, "Short entry", shape.triangledown, location.abovebar, shortCol, size = size.small, text = "S", textcolor = shortCol)
 
 if showExits and (tradeTp or tradeSl)
     bool   above = exitPx >= exitP.entry
     string txt   = tradeTp ? "TP(" + str.tostring(tpStreak) + ")" : "SL(" + str.tostring(slStreak) + ")"
-    label.new(bar_index, exitPx, txt, style = above ? label.style_label_down : label.style_label_up, color = tradeTp ? color.new(color.green, 15) : color.new(color.red, 15), textcolor = color.white, size = size.small)
+    color  bg    = exitP.muted ? color.new(color.gray, 40) : tradeTp ? color.new(color.green, 15) : color.new(color.red, 15)
+    label.new(bar_index, exitPx, txt + (stoppedNow ? " STOP" : ""), style = above ? label.style_label_down : label.style_label_up, color = bg, textcolor = color.white, size = size.small)
 
 if showHist and (tradeTp or tradeSl)
     line.new(exitP.entryBar, exitP.entry, bar_index, exitP.entry, color = color.new(color.yellow, 30), width = 1)
@@ -274,7 +333,7 @@ if showHist and (tradeTp or tradeSl)
 // ───────────── Live setup / open trade ─────────────
 var array<line>  liveLines  = array.new<line>()
 var array<label> liveLabels = array.new<label>()
-var table        info       = table.new(position.top_right, 2, 13, color.new(color.black, 20), color.gray, 1, color.gray, 1)
+var table        info       = table.new(position.top_right, 2, 14, color.new(color.black, 20), color.gray, 1, color.gray, 1)
 
 f_level(int x1, int x2, float y, string txt, color col, string sty) =>
     liveLines.push(line.new(x1, y, x2, y, color = col, style = sty, width = 1))
@@ -294,7 +353,7 @@ if barstate.islast
         lb.delete()
     liveLines.clear()
     liveLabels.clear()
-    info.clear(0, 0, 1, 12)
+    info.clear(0, 0, 1, 13)
 
     Plan d = na
     if trend != 0
@@ -324,7 +383,10 @@ if barstate.islast
         bool   modeInv = hasD ? d.inv : f_inv(trend)
         string dirTxt  = tradeDir == "Long & Short" ? "" : " (" + tradeDir + ")"
         r := f_row(r, rowMode, "Mode", (modeInv ? "Inverted" : "Normal") + (hasD ? (d.side == 1 ? " · LONG" : " · SHORT") : "") + dirTxt, modeInv ? color.orange : color.white)
-        r := f_row(r, rowState, "State", inTrade ? "IN TRADE" : hasD ? "WAITING" : "WAITING (no valid setup)", inTrade ? color.aqua : color.white)
+        r := f_row(r, rowState, "State", stopped ? "STOPPED (no alerts)" : inTrade ? "IN TRADE" : hasD ? "WAITING" : "WAITING (no valid setup)", stopped ? color.red : inTrade ? color.aqua : color.white)
+        string stopProg = (stopTp > 0 ? " · TP " + str.tostring(stopTpN) + "/" + str.tostring(stopTp) : "") + (stopSl > 0 ? " · SL in a row " + str.tostring(stopSlN) + "/" + str.tostring(stopSl) : "")
+        string stopInfo = stopped ? "STOPPED after " + stopTxt + " · bar " + str.format_time(stopTime, "dd MMM HH:mm", "UTC") + " UTC" : "ON" + stopProg + " · from " + str.format_time(stopFrom, "dd MMM HH:mm", "UTC") + " UTC"
+        r := f_row(r, autoStop, "Auto-stop", stopInfo, stopped ? color.red : color.lime)
         r := f_row(r, rowExt, trend == 1 ? "Top (0)" : "Bottom (0)", hasD ? f_px(d.ext) : f_px(ext), color.white)
         r := f_row(r, rowEntry, "Entry (" + str.tostring(entryRatio) + " = EMA)", hasD ? f_px(d.entry) : f_px(ema), color.yellow)
         r := f_row(r, rowFib, "Fib " + str.tostring(slRatio), hasD ? f_px(d.fib) : "-", color.orange)
@@ -333,5 +395,9 @@ if barstate.islast
         r := f_row(r, rowBasis, "Basis", hasD ? f_basis(d) : "-", color.silver)
         r := f_row(r, rowStreak, "Streak", "TP(" + str.tostring(tpStreak) + ") · SL(" + str.tostring(slStreak) + ")", color.white)
         r := f_row(r, rowRisk, "Risk", hasD ? "$" + str.tostring(d.risk, "0.00") + (riskStep and riskUsd > 0 ? " (" + str.tostring(d.risk / riskUsd, "#") + "× base)" : "") : "-", color.white)
-        r := f_row(r, rowMsg, inTrade ? "Sent" : "Next alert", hasD ? f_msg(d, hideSecrets) : "-", color.white)
+        r := f_row(r, rowMsg, inTrade and not stopped ? "Sent" : "Next alert", stopped ? "- (auto-stopped)" : hasD ? f_msg(d, hideSecrets) : "-", stopped ? color.gray : color.white)
         r := f_row(r, rowEntryAt, "Entry bar", inTrade ? str.format_time(t.entryTime, "yyyy-MM-dd HH:mm", "UTC") + " UTC" : "-", color.silver)
+
+// ───────────── Auto-stop notification ─────────────
+// Separate alert condition: create it without a webhook, so the bot never gets this message.
+alertcondition(stoppedNow, "Auto-stopped", "TFE auto-stop on {{ticker}}: no more entry alerts will be sent. To start again, set a new Count from and re-save the entry alert.")

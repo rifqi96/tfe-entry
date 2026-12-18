@@ -41,6 +41,30 @@ BTCUSDT(x100), buy-plan, $40.00, market|50806|(5.38%)45505, 1, yourkey
 
 One alert fires per trade, at the tick where price touches the EMA. Exits send no alert, because the TP/SL orders sit on Binance.
 
+## Auto-stop
+
+Stops new entry alerts by itself, e.g. while you're away. Off by default.
+
+| Input | What it does |
+|---|---|
+| **Stop after TPs** | Stops after this many TPs. `1` = stop at the next TP. `0` = off |
+| **Stop after SLs in a row** | Stops after this many losses in a row. `0` = off. Caps **Increase risk after each SL** |
+| **Count from** | Only trades that close after this moment count, including one that is already open |
+
+1. Set the limits and set **Count from** to now.
+2. Check the table: the **Auto-stop** row should say `ON · TP 0/1 · …`, not `STOPPED`.
+3. Create or re-save the entry alert. An alert keeps the settings it was saved with.
+
+After a stop:
+
+- The TradingView alert stays active but sends nothing. A trade that is already open isn't touched, because its TP/SL went out with the entry.
+- The table shows `STOPPED after TP(1)`. Later trades are drawn grey and are not alerted. They still count in the chart's TP/SL streak, so they affect the stepped risk after a restart.
+- To start again, set a new **Count from** and re-save the alert.
+
+**Get notified:** create a second alert with condition **TFE** → **Auto-stopped**, frequency **Once per bar**, app notification on and **no webhook**. Re-save it whenever you re-save the entry alert.
+
+To stop at a fixed date instead, use the alert's own **Expiration**.
+
 ## Visuals
 
 Each item has its own toggle under **Visuals**:
@@ -81,6 +105,9 @@ It places the order at the bar close and fills on the next bar, so a trade can l
 
 ## Limits
 
+- TP and SL are judged from the chart's price, not from the bot's fills. Auto-stop, streaks and stepped risk all depend on this.
+- An exit in the same 4h candle as the entry is only seen live. On past candles the order of prices inside the candle is unknown, so exits are checked from the next candle. If TradingView restarts the alert, it rebuilds its trades from past candles, so the count can differ from what happened live.
+- **Count from** is as precise as one candle: an exit earlier in the same candle also counts.
 - On past bars the 1m EMA is only known at each 4h close, so the past trade path is an estimate. Live alerts use the real 1m EMA on every tick.
 - If the chart is opened, an input changed, or the alert saved while a 4h bar is in progress, that bar is checked like a past bar (its high/low vs the EMA), so the state matches a reload. An entry that happened before that moment is shown as IN TRADE but is not alerted late.
 - How far back the script can run depends on how much 1m history TradingView provides. On BTCUSD 4h the backtest starts in early October 2026 (about 2 months).

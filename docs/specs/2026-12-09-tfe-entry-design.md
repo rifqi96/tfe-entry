@@ -68,7 +68,7 @@ Off by default. Same entry, opposite side:
 - Short only: downtrend setups normally (short); uptrend setups inverted (short).
 - So a plan is inverted when `f_inv(tr)`: `Long only → tr == -1`, `Short only → tr == 1`, else `invert`. The plan stores it (`inv`), and the trend flip uses it: the original SL level is reached when an inverted trade hits TP or a normal trade hits SL.
 - The anchor SL % setting applies to every inverted trade, including the forced ones.
-- The input is declared first in the Mode group, before Inverted trade, because `active` can only use inputs declared above it. Moving it shifted the internal input ids; TradingView kept saved chart values (they were checked by name after the update).
+- The input is declared first in the Mode group, before Inverted trade, because `active` can only use inputs declared above it. Moving it shifted the internal input ids; TradingView kept the saved chart values (checked by name after the update).
 
 ## Trend and streaks
 
@@ -91,10 +91,22 @@ States: `WAITING` → `IN_TRADE` → `WAITING`.
 - **WAITING (uptrend)**: Top = highest high since the reset bar (inclusive). Levels recomputed each bar. Entry arms only from the bar **after** the reset bar.
 - **Trigger (uptrend)**: `low ≤ EMA` → LONG. **Trigger (downtrend)**: `high ≥ EMA` → SHORT.
 - On trigger: freeze Entry, SL, TP, Top. Fire one alert.
-- **IN_TRADE**: from the bar after entry, check the bar's high/low against TP and SL.
+- **IN_TRADE**: from the bar after entry, check the bar's high/low against TP and SL. A live entry is also checked in its own bar, against the prices seen since the entry (`varip` range), because the bar's own high/low includes prices from before it. Past bars can't do this: the order of prices inside the bar is unknown.
   - Trade TP / SL hit → reset (trend per "Trend and streaks").
-  - Both in one bar → treat as the trade's SL (conservative).
+  - Both in one bar → treat as the trade's SL (conservative). Live, the level hit first decides and is locked for the rest of the bar.
 - No alerts on exit (Binance handles TP/SL orders).
+
+## Auto-stop
+
+Pine can't disable a TradingView alert, so the script stops calling `alert()` instead.
+
+- `Stop after TPs` (0 = off) and `Stop after SLs in a row` (0 = off); whichever is reached first stops. Counters are separate from the chart streak.
+- `Count from`: an exit counts when its bar closes after this time (`time_close > stopFrom`). It is an input because the script can't know when the alert was created, and a recalculation from history must reach the same result. Exits count rather than entries, so a trade already open counts.
+- Forgetting to set `Count from` normally shows `STOPPED` straight away (the default is in the past), rather than failing to stop.
+- Once stopped it stays stopped. The engine keeps following trades (`muted`, drawn grey) but never alerts them.
+- Table: an `Auto-stop` row when it is on (`ON · TP 0/1 · SL in a row 0/3 · from …` or `STOPPED after TP(1) · bar …`); State shows `STOPPED (no alerts)`.
+- `alertcondition` "Auto-stopped" is a separate alert for an app notification. `alert()` isn't used for this because it would reach the webhook.
+- The inputs are declared last, so existing inputs keep their ids. Indicator only, not in the strategy.
 
 ## Starting direction
 
@@ -161,6 +173,9 @@ Join bar: the bar that is already open when the script starts (chart opened, inp
 | Webhook | User key | (text) |
 | Visuals | 1m EMA line, Entry markers, TP(n)/SL(n) labels, Past trade lines, Live fib levels, Live entry/SL/TP lines, SL candle marker, Info table | all on |
 | Visuals | Hide slot & user key in table | on |
+| Auto-stop | Stop after TPs | 0 (off) |
+| Auto-stop | Stop after SLs in a row | 0 (off) |
+| Auto-stop | Count from | 2026-12-01 |
 | Table rows | Trend, Mode, State, Top / Bottom, Entry, Fib SL level, SL, TP, Basis, Streak, Risk, Alert message, Entry bar | all on |
 
 ## Visuals
