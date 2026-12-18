@@ -88,12 +88,12 @@ Stepped risk (`Increase risk after each SL`, off by default): the risk sent for 
 States: `WAITING` → `IN_TRADE` → `WAITING`.
 
 - **Reset bar**: start bar, or the bar where the last trade exited.
-- **WAITING (uptrend)**: Top = highest high since the reset bar (inclusive). Levels recomputed each bar. Entry arms only from the bar **after** the reset bar.
+- **WAITING (uptrend)**: Top = highest high since the reset bar (inclusive). Levels recomputed each bar. On past bars, entry arms only from the bar **after** the reset bar. Live, it arms on the next tick after an exit, so a new trade can open in the bar where the last one closed. After the start bar it always waits for the next bar.
 - **Trigger (uptrend)**: `low ≤ EMA` → LONG. **Trigger (downtrend)**: `high ≥ EMA` → SHORT.
 - On trigger: freeze Entry, SL, TP, Top. Fire one alert.
-- **IN_TRADE**: from the bar after entry, check the bar's high/low against TP and SL. A live entry is also checked in its own bar, against the prices seen since the entry (`varip` range), because the bar's own high/low includes prices from before it. Past bars can't do this: the order of prices inside the bar is unknown.
+- **IN_TRADE**: from the bar after entry, check the bar's high/low against TP and SL. Live, it is checked from the next tick, against only the prices new since the previous tick, because the bar's own high/low includes prices from before the entry. Past bars can't do this: the order of prices inside the bar is unknown.
   - Trade TP / SL hit → reset (trend per "Trend and streaks").
-  - Both in one bar → treat as the trade's SL (conservative). Live, the level hit first decides and is locked for the rest of the bar.
+  - Both in one bar → treat as the trade's SL (conservative). Live, the level hit first decides.
 - No alerts on exit (Binance handles TP/SL orders).
 
 ## Auto-stop
@@ -142,9 +142,13 @@ Percent uses up to 2 decimals (`25`, `1.5`, `5.38`).
 
 Prices are rounded to the chart's tick size (`syminfo.mintick`).
 
-Realtime safety: a `varip` guard ensures one alert per trade even if the realtime bar recalculates on later ticks.
+Realtime safety: the whole trade state is `varip`, so on the open bar the script carries on from tick to tick instead of rolling back. Each trade is opened once and alerted once, and several exits and entries can follow each other in one bar.
 
-Join bar: the bar that is already open when the script starts (chart opened, input changed, or alert created/re-saved mid-bar). The script never saw that bar's earlier ticks, so on it the touch uses the historical bar-range rule (low/high vs EMA). That keeps the state the same as after a reload. An entry found this way is marked as entered but only sends an alert if price is touching the EMA at that tick; a touch that happened before the script started is not alerted late. Later bars use the live tick rule.
+- New prices per tick: the bar's high/low when it moved since the previous tick, otherwise the current price.
+- Drawings made on an open bar do roll back, so the bar's exits are kept in a list and redrawn on every tick.
+- Why: before this, entry waited for the bar after an exit. On 18 Dec 2026 an SL and the next EMA touch fell in the same 4h bar, and the alert came 76 minutes late and about 1.2% away from the EMA.
+
+Join bar: the bar that is already open when the script starts (chart opened, input changed, or alert created/re-saved mid-bar). The script never saw that bar's earlier ticks, so its first live run uses the whole bar range so far (low/high vs EMA). An entry found on that run is marked as entered but never alerted, because the touch happened before the script was watching. From the next tick the live rule applies. If that first run finds an exit instead, the run after it also counts as catching up.
 
 ## Inputs
 

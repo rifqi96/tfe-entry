@@ -43,6 +43,8 @@ BTCUSDT(x100), buy-plan, $40.00, market|50806|(5.38%)45505, 1, yourkey
 
 One alert fires per trade, at the tick where price touches the EMA. Exits send no alert, because the TP/SL orders sit on Binance.
 
+After a TP or SL, the next trade can start in the **same 4h candle**, as soon as price touches the EMA again. The **Entry bar** row shows the exact time and `live` for an entry the script caught live.
+
 ## Auto-stop
 
 Stops new entry alerts by itself, e.g. while you're away. Off by default.
@@ -108,8 +110,8 @@ It places the order at the bar close and fills on the next bar, so a trade can l
 ## Limits
 
 - TP and SL are judged from the chart's price, not from the bot's fills. Auto-stop, streaks and stepped risk all depend on this.
-- An exit in the same 4h candle as the entry is only seen live. On past candles the order of prices inside the candle is unknown, so exits are checked from the next candle. If TradingView restarts the alert, it rebuilds its trades from past candles, so the count can differ from what happened live.
+- Two things in the same 4h candle (an entry and its exit, or an exit and the next entry) are only seen live. On past candles the order of prices inside the candle is unknown, so the second one is checked from the next candle. After a chart reload, or if TradingView restarts the alert, trades are rebuilt from past candles, so they can differ from what happened live.
 - **Count from** is as precise as one candle: an exit earlier in the same candle also counts.
 - On past bars the 1m EMA is only known at each 4h close, so the past trade path is an estimate. Live alerts use the real 1m EMA on every tick.
-- If the chart is opened, an input changed, or the alert saved while a 4h bar is in progress, that bar is checked like a past bar (its high/low vs the EMA), so the state matches a reload. An entry that happened before that moment is shown as IN TRADE but is not alerted late.
+- If the chart is opened, an input changed, or the alert saved while a 4h bar is in progress, the first check uses that bar's whole range so far (its high/low vs the EMA). An entry found by it happened before that moment, so it is shown as IN TRADE but is not alerted late. From the next tick on, the live rules apply.
 - How far back the script can run depends on how much 1m history TradingView provides. On BTCUSD 4h the backtest starts in early October 2026 (about 2 months).
