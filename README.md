@@ -19,7 +19,9 @@ Full design: [docs/specs/2026-12-09-tfe-entry-design.md](docs/specs/2026-12-09-t
 
 1. Open a **4h** chart (e.g. BTCUSD / BTCUSDT).
 2. Pine Editor → paste [tfe-entry.pine](tfe-entry.pine) → **Save** → **Add to chart**.
-3. Fill in **Webhook** settings: symbol label, leverage, risk $, SL format, slot, user key.
+3. Set **Risk per trade** under **Quick access**, and fill in **Webhook**: symbol label, leverage, SL format, slot, user key.
+
+The settings you change most come first: **Quick access** (Risk per trade), **Mode**, **Auto-stop**, **Start**. The set-once ones follow: EMA, Fib, Risk, Webhook, Visuals, Table rows.
 
 ## Alert (webhook)
 

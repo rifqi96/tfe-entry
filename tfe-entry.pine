@@ -14,6 +14,28 @@
 indicator("TFE Entry - by rifqi96", "TFE", overlay = true, max_bars_back = 1000, max_lines_count = 500, max_labels_count = 500)
 
 // ───────────── Inputs ─────────────
+// The settings changed most often come first (Pine has no custom tabs).
+// Careful when moving, renaming or regrouping inputs: charts can silently fall back to the defaults for them.
+// Note the settings first, then check and re-save every chart that uses the script. New inputs at the end are safe.
+grpQuick = "Quick access"
+riskUsd  = input.float(40.0, "Risk per trade ($)", minval = 0.0, step = 1.0, group = grpQuick)
+
+grpMode = "Mode"
+tradeDir  = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Long & Short: the side follows the trend and the Inverted trade setting.\nLong only / Short only: every setup is traded on that side, and Inverted trade is greyed out (it has no effect). A setup whose normal side matches is traded normally; one against it is traded inverted (TP and SL swapped, SL % per the anchor setting).\nExample, Long only: uptrend → normal long, downtrend → inverted long.")
+invert    = input.bool(false, "Inverted trade", group = grpMode, active = tradeDir == "Long & Short", tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.\nOnly used with Trade direction = Long & Short.")
+invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, tooltip = "Applies to every inverted trade (Inverted trade on, or a Trade direction setup traded against the trend).\nOn: the SL % sent is the original 1:1 TP distance (= original SL %), whatever the RR and the higher high / lower low adjustment. The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %), still before the higher high / lower low adjustment.")
+
+grpStop  = "Auto-stop"
+stopTp   = input.int(0, "Stop after TPs (0 = off)", minval = 0, group = grpStop, tooltip = "After this many TPs, no more entry alerts are sent. 1 = stop at the next TP. The open trade is not touched: its TP/SL went out with its entry.\nAn alert keeps the settings it was saved with: re-save it after changing these.")
+stopSl   = input.int(0, "Stop after SLs in a row (0 = off)", minval = 0, group = grpStop, tooltip = "After this many losses in a row, no more entry alerts are sent. Use it with 'Increase risk after each SL' to cap the doubling.")
+stopFrom = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Count from", group = grpStop, active = stopTp > 0 or stopSl > 0, tooltip = "Only trades that close after this moment count, including one that is already open. Set it to now when you turn auto-stop on, or to restart after a stop, then re-save the alert.\nPrecision is one chart bar: an exit earlier in the same bar also counts.")
+bool autoStop = stopTp > 0 or stopSl > 0
+
+grpStart  = "Start"
+startMode = input.string("Auto", "Start mode", options = ["Auto", "Manual"], group = grpStart, tooltip = "Auto: start on the first bar with an EMA value, direction = price vs EMA.\nManual: start at the date below with the chosen direction.")
+startTime = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Start date", group = grpStart, active = startMode == "Manual")
+startDir  = input.string("Auto", "Start direction", options = ["Auto", "Long", "Short"], group = grpStart, active = startMode == "Manual", tooltip = "Trend direction on the start bar. Auto = price vs EMA.")
+
 grpEma = "EMA"
 emaLen = input.int(1560, "EMA length", minval = 1, group = grpEma)
 emaTf  = input.timeframe("1", "EMA timeframe", group = grpEma)
@@ -28,20 +50,9 @@ minSlPct   = input.float(1.0, "Minimum SL %", minval = 0.0, step = 0.1, group = 
 useHH      = input.bool(true, "TP at higher high / lower low", group = grpRisk, tooltip = "Uptrend: if the RR TP is below the Top (fib 0), the Top becomes the TP.\nDowntrend: if the RR TP is above the Bottom, the Bottom becomes the TP.")
 slLookback = input.int(500, "SL candle lookback (bars)", minval = 1, maxval = 999, group = grpRisk)
 
-grpMode = "Mode"
-tradeDir  = input.string("Long & Short", "Trade direction", options = ["Long & Short", "Long only", "Short only"], group = grpMode, tooltip = "Long & Short: the side follows the trend and the Inverted trade setting.\nLong only / Short only: every setup is traded on that side, and Inverted trade is greyed out (it has no effect). A setup whose normal side matches is traded normally; one against it is traded inverted (TP and SL swapped, SL % per the anchor setting).\nExample, Long only: uptrend → normal long, downtrend → inverted long.")
-invert    = input.bool(false, "Inverted trade", group = grpMode, active = tradeDir == "Long & Short", tooltip = "Same entry, opposite side. The original TP becomes the SL and the original SL becomes the TP.\nOnly used with Trade direction = Long & Short.")
-invAnchor = input.bool(true, "Inverted: anchor SL % to original 1R TP", group = grpMode, tooltip = "Applies to every inverted trade (Inverted trade on, or a Trade direction setup traded against the trend).\nOn: the SL % sent is the original 1:1 TP distance (= original SL %), whatever the RR and the higher high / lower low adjustment. The SL price still sits at the original TP.\nOff: the SL % follows RR (RR × original SL %), still before the higher high / lower low adjustment.")
-
-grpStart  = "Start"
-startMode = input.string("Auto", "Start mode", options = ["Auto", "Manual"], group = grpStart, tooltip = "Auto: start on the first bar with an EMA value, direction = price vs EMA.\nManual: start at the date below with the chosen direction.")
-startTime = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Start date", group = grpStart, active = startMode == "Manual")
-startDir  = input.string("Auto", "Start direction", options = ["Auto", "Long", "Short"], group = grpStart, active = startMode == "Manual", tooltip = "Trend direction on the start bar. Auto = price vs EMA.")
-
 grpHook     = "Webhook"
 symbolLabel = input.string("BTCUSDT", "Symbol label", group = grpHook)
 leverage    = input.int(100, "Leverage", minval = 1, group = grpHook)
-riskUsd     = input.float(40.0, "Risk per trade ($)", minval = 0.0, step = 1.0, group = grpHook)
 riskStep    = input.bool(false, "Increase risk after each SL", group = grpHook, tooltip = "After an SL, the next trade risks all losses in the current SL streak plus one 'Risk per trade', so it doubles: base, 2×, 4×, 8×, … A TP resets it to base.\nExample with $100: $100, after SL(1) $200, after SL(2) $400 (100 + 200 + 100), after SL(3) $800.\nThe streak is the one the indicator works out from chart history.")
 slFormat    = input.string("(%)price", "SL format", options = ["(%)price", "% only", "price only"], group = grpHook, tooltip = "(%)price → market|TP|(1.25%)46162\n% only → market|TP|1.25%\nprice only → market|TP|46162")
 slot        = input.string("1", "Slot", group = grpHook)
@@ -72,12 +83,6 @@ rowStreak  = input.bool(true, "Streak", group = grpRows, inline = "r4", active =
 rowRisk    = input.bool(true, "Risk", group = grpRows, inline = "r4", active = showTbl)
 rowMsg     = input.bool(true, "Alert message", group = grpRows, inline = "r4", active = showTbl)
 rowEntryAt = input.bool(true, "Entry bar", group = grpRows, inline = "r5", active = showTbl)
-
-grpStop  = "Auto-stop"
-stopTp   = input.int(0, "Stop after TPs (0 = off)", minval = 0, group = grpStop, tooltip = "After this many TPs, no more entry alerts are sent. 1 = stop at the next TP. The open trade is not touched: its TP/SL went out with its entry.\nAn alert keeps the settings it was saved with: re-save it after changing these.")
-stopSl   = input.int(0, "Stop after SLs in a row (0 = off)", minval = 0, group = grpStop, tooltip = "After this many losses in a row, no more entry alerts are sent. Use it with 'Increase risk after each SL' to cap the doubling.")
-stopFrom = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Count from", group = grpStop, active = stopTp > 0 or stopSl > 0, tooltip = "Only trades that close after this moment count, including one that is already open. Set it to now when you turn auto-stop on, or to restart after a stop, then re-save the alert.\nPrecision is one chart bar: an exit earlier in the same bar also counts.")
-bool autoStop = stopTp > 0 or stopSl > 0
 
 // ───────────── Data ─────────────
 ema = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen), lookahead = barmerge.lookahead_off)

@@ -68,7 +68,7 @@ Off by default. Same entry, opposite side:
 - Short only: downtrend setups normally (short); uptrend setups inverted (short).
 - So a plan is inverted when `f_inv(tr)`: `Long only → tr == -1`, `Short only → tr == 1`, else `invert`. The plan stores it (`inv`), and the trend flip uses it: the original SL level is reached when an inverted trade hits TP or a normal trade hits SL.
 - The anchor SL % setting applies to every inverted trade, including the forced ones.
-- The input is declared first in the Mode group, before Inverted trade, because `active` can only use inputs declared above it. Moving it shifted the internal input ids; TradingView kept the saved chart values (checked by name after the update).
+- The input is declared first in the Mode group, before Inverted trade, because `active` can only use inputs declared above it.
 
 ## Trend and streaks
 
@@ -106,7 +106,7 @@ Pine can't disable a TradingView alert, so the script stops calling `alert()` in
 - Once stopped it stays stopped. The engine keeps following trades (`muted`, drawn grey) but never alerts them.
 - Table: an `Auto-stop` row when it is on (`ON · TP 0/1 · SL in a row 0/3 · from …` or `STOPPED after TP(1) · bar …`); State shows `STOPPED (no alerts)`.
 - `alertcondition` "Auto-stopped" is a separate alert for an app notification. `alert()` isn't used for this because it would reach the webhook.
-- The inputs are declared last, so existing inputs keep their ids. Indicator only, not in the strategy.
+- Indicator only, not in the strategy.
 
 ## Starting direction
 
@@ -148,8 +148,22 @@ Join bar: the bar that is already open when the script starts (chart opened, inp
 
 ## Inputs
 
+Order: the settings changed most often come first (Quick access, Mode, Auto-stop, Start). Pine has no custom tabs, so declaration order is the only way to do this.
+
+Moving, renaming or regrouping inputs can silently reset them to their defaults on charts that already use the script. This reorder reset Trade direction, Inverted trade and Risk per trade, while other settings that also moved were kept, so don't rely on a rule. Before such a change, note the settings of every chart; afterwards check them and save the layout. Charts on other layouts pick up a new version minutes later, so check them again then. Adding inputs at the end has been safe.
+
 | Group | Input | Default |
 |---|---|---|
+| Quick access | Risk per trade ($) | 40 |
+| Mode | Trade direction | Long & Short |
+| Mode | Inverted trade | off |
+| Mode | Inverted: anchor SL % to original 1R TP | on |
+| Auto-stop | Stop after TPs | 0 (off) |
+| Auto-stop | Stop after SLs in a row | 0 (off) |
+| Auto-stop | Count from | 2026-12-01 |
+| Start | Start mode | Auto |
+| Start | Start date | — |
+| Start | Start direction | Auto |
 | EMA | Length | 1560 |
 | EMA | Timeframe | 1 |
 | Fib | Entry ratio | 1.382 |
@@ -158,24 +172,14 @@ Join bar: the bar that is already open when the script starts (chart opened, inp
 | Risk | Minimum SL % | 1.0 |
 | Risk | TP at higher high / lower low | on |
 | Risk | SL lookback (bars) | 500 |
-| Mode | Inverted trade | off |
-| Mode | Inverted: anchor SL % to original 1R TP | on |
-| Mode | Trade direction | Long & Short |
-| Start | Start mode | Auto |
-| Start | Start date | — |
-| Start | Start direction | Auto |
 | Webhook | Symbol label | BTCUSDT |
 | Webhook | Leverage | 100 |
-| Webhook | Risk per trade ($) | 40 |
 | Webhook | Increase risk after each SL | off |
 | Webhook | SL format | (%)price |
 | Webhook | Slot | (text) |
 | Webhook | User key | (text) |
 | Visuals | 1m EMA line, Entry markers, TP(n)/SL(n) labels, Past trade lines, Live fib levels, Live entry/SL/TP lines, SL candle marker, Info table | all on |
 | Visuals | Hide slot & user key in table | on |
-| Auto-stop | Stop after TPs | 0 (off) |
-| Auto-stop | Stop after SLs in a row | 0 (off) |
-| Auto-stop | Count from | 2026-12-01 |
 | Table rows | Trend, Mode, State, Top / Bottom, Entry, Fib SL level, SL, TP, Basis, Streak, Risk, Alert message, Entry bar | all on |
 
 ## Visuals
